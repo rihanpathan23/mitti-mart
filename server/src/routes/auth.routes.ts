@@ -18,6 +18,25 @@ const signToken = (payload: AuthPayload): string => {
   return jwt.sign(payload, getJwtSecret(), { expiresIn });
 };
 
+/**
+ * Normalizes Indian mobile numbers to a clean 10-digit string (strips +91, leading 0, spaces).
+ * Returns null if fewer than 10 digits.
+ */
+function normalizePhone(raw?: string | null): string | null {
+  if (!raw) return null;
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) {
+    return digits.slice(2);
+  }
+  if (digits.length === 11 && digits.startsWith('0')) {
+    return digits.slice(1);
+  }
+  if (digits.length === 10) {
+    return digits;
+  }
+  return null;
+}
+
 const safeUserSelect = {
   id: true,
   name: true,
@@ -46,9 +65,12 @@ const safeUserSelect = {
 
 /**
  * Automatically promotes an ADMIN user to Main Admin if no Main Admin exists yet in the DB.
- * Eliminates any need to open Prisma Studio manually on local or production deployments.
  */
-async function ensureMainAdminBootstrap(userId: string, role: UserRole, isMainAdmin: boolean): Promise<boolean> {
+async function ensureMainAdminBootstrap(
+  userId: string,
+  role: UserRole,
+  isMainAdmin: boolean
+): Promise<boolean> {
   if (role !== UserRole.ADMIN) return false;
   if (isMainAdmin) return true;
 
@@ -72,7 +94,7 @@ async function ensureMainAdminBootstrap(userId: string, role: UserRole, isMainAd
   return true;
 }
 
-// POST /api/v1/auth/register
+// POST /api/v1/auth/register (1 Email + 1 Phone = Strictly 1 Account)
 router.post('/register', async (req: Request, res: Response): Promise<void> => {
   try {
     const {
@@ -97,10 +119,19 @@ router.post('/register', async (req: Request, res: Response): Promise<void> => {
       longitude?: number;
     };
 
-    if (!name?.trim() || !email?.trim() || !password) {
+    if (!name?.trim() || !email?.trim() || !phone?.trim() || !password) {
       res.status(400).json({
         success: false,
-        message: 'Name, email, and password are required.',
+        message: 'Name, mobile number, email, and password are required.',
+      });
+      return;
+    }
+
+    const cleanPhone = normalizePhone(phone);
+    if (!cleanPhone) {
+      res.status(400).json({
+        success: false,
+        message: 'Please enter a valid 10-digit mobile number.',
       });
       return;
     }
@@ -115,15 +146,21 @@ router.post('/register', async (req: Request, res: Response): Promise<void> => {
 
     const normalizedEmail = email.trim().toLowerCase();
 
-    const existingUser = await prisma.user.findUnique({
-      where: { email: normalizedEmail },
-      select: { id: true },
+    // Enforce 1 Email + 1 Phone Number = 1 Account
+    const duplicateUser = await prisma.user.findFirst({
+      where: {
+        OR: [{ email: normalizedEmail }, { phone: cleanPhone }],
+      },
+      select: { email: true, phone: true },
     });
 
-    if (existingUser) {
+    if (duplicateUser) {
+      const isEmailMatch = duplicateUser.email === normalizedEmail;
       res.status(409).json({
         success: false,
-        message: 'An account with this email already exists.',
+        message: isEmailMatch
+          ? 'An account with this email already exists. Please sign in.'
+          : 'An account with this mobile number already exists. Only one account is allowed per mobile number.',
       });
       return;
     }
@@ -138,7 +175,7 @@ router.post('/register', async (req: Request, res: Response): Promise<void> => {
       data: {
         name: name.trim(),
         email: normalizedEmail,
-        phone: phone?.trim() || null,
+        phone: cleanPhone,
         passwordHash,
         role: assignedRole,
         preferredLang: validLang,
@@ -169,23 +206,39 @@ router.post('/register', async (req: Request, res: Response): Promise<void> => {
   }
 });
 
-// POST /api/v1/auth/login
+// POST /api/v1/auth/login (Supports Mobile Number OR Email + Password)
 router.post('/login', async (req: Request, res: Response): Promise<void> => {
   try {
-    const { email, password } = req.body as { email?: string; password?: string };
+    const { phone, email, identifier, password } = req.body as {
+      phone?: string;
+      email?: string;
+      identifier?: string;
+      password?: string;
+    };
 
-    if (!email?.trim() || !password) {
+    const rawInput = (phone || email || identifier || '').trim();
+
+    if (!rawInput || !password) {
       res.status(400).json({
         success: false,
-        message: 'Email and password are required.',
+        message: 'Mobile number (or email) and password are required.',
       });
       return;
     }
 
-    const normalizedEmail = email.trim().toLowerCase();
+    const cleanPhone = normalizePhone(rawInput);
+    const normalizedEmail = rawInput.includes('@') ? rawInput.toLowerCase() : null;
 
-    const userRecord = await prisma.user.findUnique({
-      where: { email: normalizedEmail },
+    if (!cleanPhone && !normalizedEmail) {
+      res.status(400).json({
+        success: false,
+        message: 'Please enter a valid 10-digit mobile number or email address.',
+      });
+      return;
+    }
+
+    const userRecord = await prisma.user.findFirst({
+      where: cleanPhone ? { phone: cleanPhone } : { email: normalizedEmail! },
       include: {
         shop: {
           select: {
@@ -202,7 +255,9 @@ router.post('/login', async (req: Request, res: Response): Promise<void> => {
     if (!userRecord) {
       res.status(401).json({
         success: false,
-        message: 'Invalid email or password.',
+        message: cleanPhone
+          ? 'No account found with this mobile number.'
+          : 'Invalid email or password.',
       });
       return;
     }
@@ -220,7 +275,7 @@ router.post('/login', async (req: Request, res: Response): Promise<void> => {
     if (!isPasswordValid) {
       res.status(401).json({
         success: false,
-        message: 'Invalid email or password.',
+        message: 'Incorrect password. Please try again.',
       });
       return;
     }
@@ -285,6 +340,15 @@ router.post('/admin-request', async (req: Request, res: Response): Promise<void>
     }
 
     const normalizedEmail = email.trim().toLowerCase();
+    const cleanPhone = phone?.trim() ? normalizePhone(phone) : null;
+    if (phone?.trim() && !cleanPhone) {
+      res.status(400).json({
+        success: false,
+        message: 'Please enter a valid 10-digit mobile number.',
+      });
+      return;
+    }
+
     const passwordHash = await bcrypt.hash(password, 10);
 
     const existing = await prisma.user.findUnique({
@@ -300,11 +364,25 @@ router.post('/admin-request', async (req: Request, res: Response): Promise<void>
         return;
       }
 
+      if (cleanPhone && cleanPhone !== existing.phone) {
+        const phoneTaken = await prisma.user.findFirst({
+          where: { phone: cleanPhone, id: { not: existing.id } },
+          select: { id: true },
+        });
+        if (phoneTaken) {
+          res.status(409).json({
+            success: false,
+            message: 'This mobile number is already linked to another account.',
+          });
+          return;
+        }
+      }
+
       const updated = await prisma.user.update({
         where: { id: existing.id },
         data: {
           name: name.trim(),
-          phone: phone?.trim() || existing.phone,
+          phone: cleanPhone || existing.phone,
           passwordHash,
           adminRequestStatus: AdminRequestStatus.PENDING,
           adminRequestReason: reason?.trim() || 'Requested admin access',
@@ -320,11 +398,25 @@ router.post('/admin-request', async (req: Request, res: Response): Promise<void>
       return;
     }
 
+    if (cleanPhone) {
+      const phoneTaken = await prisma.user.findFirst({
+        where: { phone: cleanPhone },
+        select: { id: true },
+      });
+      if (phoneTaken) {
+        res.status(409).json({
+          success: false,
+          message: 'An account with this mobile number already exists.',
+        });
+        return;
+      }
+    }
+
     const created = await prisma.user.create({
       data: {
         name: name.trim(),
         email: normalizedEmail,
-        phone: phone?.trim() || null,
+        phone: cleanPhone,
         passwordHash,
         role: UserRole.CUSTOMER,
         adminRequestStatus: AdminRequestStatus.PENDING,
@@ -399,7 +491,7 @@ router.get('/admin-requests', requireAuth, async (req: AuthRequest, res: Respons
   }
 });
 
-// POST /api/v1/auth/admin-grant (Main Admin directly promotes an existing user by email from website)
+// POST /api/v1/auth/admin-grant
 router.post('/admin-grant', requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const actor = await prisma.user.findUnique({
@@ -442,7 +534,7 @@ router.post('/admin-grant', requireAuth, async (req: AuthRequest, res: Response)
     if (!target) {
       res.status(404).json({
         success: false,
-        message: 'No registered user found with this email. Ask them to register or request access first.',
+        message: 'No registered user found with this email.',
       });
       return;
     }
@@ -653,11 +745,38 @@ router.patch('/profile', requireAuth, async (req: AuthRequest, res: Response): P
       longitude?: number | null;
     };
 
+    let cleanPhone: string | null | undefined = undefined;
+    if (phone !== undefined) {
+      if (phone.trim()) {
+        cleanPhone = normalizePhone(phone);
+        if (!cleanPhone) {
+          res.status(400).json({
+            success: false,
+            message: 'Please enter a valid 10-digit mobile number.',
+          });
+          return;
+        }
+        const phoneTaken = await prisma.user.findFirst({
+          where: { phone: cleanPhone, id: { not: req.user!.userId } },
+          select: { id: true },
+        });
+        if (phoneTaken) {
+          res.status(409).json({
+            success: false,
+            message: 'This mobile number is already registered with another account.',
+          });
+          return;
+        }
+      } else {
+        cleanPhone = null;
+      }
+    }
+
     const updatedUser = await prisma.user.update({
       where: { id: req.user!.userId },
       data: {
         ...(name?.trim() ? { name: name.trim() } : {}),
-        ...(phone !== undefined ? { phone: phone?.trim() || null } : {}),
+        ...(cleanPhone !== undefined ? { phone: cleanPhone } : {}),
         ...(preferredLang && SUPPORTED_LANGS.has(preferredLang) ? { preferredLang } : {}),
         ...(address !== undefined ? { address: address?.trim() || null } : {}),
         ...(latitude !== undefined ? { latitude } : {}),
