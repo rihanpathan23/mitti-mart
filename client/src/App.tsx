@@ -10,12 +10,13 @@ import CartPage from './pages/CartPage';
 import OrdersPage from './pages/OrdersPage';
 import SellerDashboardPage from './pages/SellerDashboardPage';
 import AdminDashboardPage from './pages/AdminDashboardPage';
+import AdminAccessPage from './pages/AdminAccessPage';
 import AboutPage from './pages/AboutPage';
 import ProfilePage from './pages/ProfilePage';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
 
-export function App() {
+export default function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
@@ -31,6 +32,7 @@ export function App() {
                 <Route path="/orders" element={<OrdersPage />} />
                 <Route path="/seller" element={<SellerDashboardPage />} />
                 <Route path="/admin" element={<AdminDashboardPage />} />
+                <Route path="/admin-access" element={<AdminAccessPage />} />
                 <Route path="/about" element={<AboutPage />} />
                 <Route path="/profile" element={<ProfilePage />} />
                 <Route path="/login" element={<LoginPage />} />
@@ -45,5 +47,3 @@ export function App() {
     </BrowserRouter>
   );
 }
-
-export default App;
