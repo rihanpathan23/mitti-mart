@@ -2,15 +2,25 @@
 
 @theme {
   --font-sans: "Inter", "Noto Sans Devanagari", system-ui, -apple-system, sans-serif;
-  --font-hindi: "Noto Sans Devanagari", "Inter", system-ui, sans-serif;
-  --color-terracotta-50: #fdf6f3;
-  --color-terracotta-100: #faebe4;
-  --color-terracotta-500: #c25934;
-  --color-terracotta-600: #a64626;
-  --color-terracotta-700: #87371e;
-  --color-sand-50: #faf8f5;
-  --color-sand-100: #f3efe8;
-  --color-earth-900: #241914;
+
+  /* Peacock Teal (Primary Brand) */
+  --color-brand-50: #f0fdfa;
+  --color-brand-100: #ccfbf1;
+  --color-brand-500: #14b8a6;
+  --color-brand-600: #0f766e;
+  --color-brand-700: #115e59;
+
+  /* Marigold Saffron Gold (Accent / CTA / Coin) */
+  --color-gold-50: #fffbeb;
+  --color-gold-100: #fef3c7;
+  --color-gold-500: #f59e0b;
+  --color-gold-600: #d97706;
+
+  /* Crisp Canvas & Midnight Ink */
+  --color-canvas: #f8fafc;
+  --color-surface: #ffffff;
+  --color-ink-900: #0f172a;
+  --color-ink-600: #475569;
 }
 
 @layer base {
@@ -20,8 +30,8 @@
   }
 
   body {
-    background-color: var(--color-sand-50);
-    color: var(--color-earth-900);
+    background-color: var(--color-canvas);
+    color: var(--color-ink-900);
     margin: 0;
     min-height: 100vh;
     -webkit-font-smoothing: antialiased;
