@@ -1,6 +1,9 @@
 import express, { NextFunction, Request, Response } from 'express';
 import cors from 'cors';
 import authRoutes from './routes/auth.routes';
+import shopRoutes from './routes/shop.routes';
+import productRoutes from './routes/product.routes';
+import orderRoutes from './routes/order.routes';
 
 const app = express();
 
@@ -37,6 +40,9 @@ app.get('/api/v1/health', (_req: Request, res: Response) => {
 
 // API v1 Routes
 app.use('/api/v1/auth', authRoutes);
+app.use('/api/v1/shops', shopRoutes);
+app.use('/api/v1/products', productRoutes);
+app.use('/api/v1/orders', orderRoutes);
 
 // 404 Handler
 app.use((_req: Request, res: Response) => {
