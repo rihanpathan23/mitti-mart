@@ -1,130 +1,302 @@
 import { ChangeEvent, FormEvent, useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  BadgeCheck,
+  ArrowRight,
+  CheckCircle2,
   Edit3,
+  ExternalLink,
   ImagePlus,
-  Navigation,
+  MapPin,
   Package,
   Plus,
-  Save,
   ShoppingBag,
   Store,
   Trash2,
   X,
 } from 'lucide-react';
-import { api, Category, OrderItem, OrderItemStatus, Product, Shop } from '../lib/api';
+import { api, Category } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 
-type SellerTab = 'orders' | 'products' | 'shop';
+type SellerTab = 'products' | 'orders' | 'profile';
 
-const ORDER_STATUSES: OrderItemStatus[] = [
-  'PENDING',
-  'CONFIRMED',
-  'READY',
-  'DELIVERED',
-  'CANCELLED',
-];
-
-function toSlug(value: string): string {
-  return value
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
+interface SellerShop {
+  id: string;
+  name: string;
+  slug: string;
+  description?: string | null;
+  phone: string;
+  whatsapp?: string | null;
+  address: string;
+  city: string;
+  pincode?: string | null;
+  latitude: number;
+  longitude: number;
+  imageUrl?: string | null;
+  supportsPickup: boolean;
+  supportsDelivery: boolean;
+  deliveryRadiusKm: number;
+  isVerified?: boolean;
+  isActive?: boolean;
+  _count?: {
+    products: number;
+    orderItems: number;
+  };
 }
 
-function readFileAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') resolve(reader.result);
-      else reject(new Error('Could not read image file.'));
+interface SellerProduct {
+  id: string;
+  name: string;
+  slug?: string;
+  description?: string | null;
+  price: number;
+  mrp?: number | null;
+  stock: number;
+  unit: string;
+  categoryId: string;
+  category?: Category | null;
+  imageUrl?: string | null;
+  images?: string[];
+  isAvailable: boolean;
+}
+
+interface SellerOrderItem {
+  id: string;
+  quantity: number;
+  unitPrice?: number;
+  price?: number;
+  subtotal?: number;
+  status?: string;
+  product?: {
+    id: string;
+    name: string;
+    imageUrl?: string | null;
+    images?: string[];
+  };
+  order?: {
+    id: string;
+    orderNumber: string;
+    status?: string;
+    fulfillmentType?: string;
+    paymentMethod?: string;
+    customerPhone?: string;
+    deliveryAddress?: string | null;
+    createdAt?: string;
+    customer?: {
+      name: string;
+      phone?: string | null;
     };
-    reader.onerror = () => reject(new Error('Image read error.'));
-    reader.readAsDataURL(file);
-  });
+  };
+}
+
+const MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB per image (supports 7MB+ HD photos)
+const MAX_PRODUCT_IMAGES = 4;
+
+const ICON_EMOJI_MAP: Record<string, string> = {
+  flame: '🏺',
+  shirt: '🧵',
+  sparkles: '✨',
+  leaf: '🌾',
+  utensils: '🌶️',
+  trees: '🎋',
+  gem: '💍',
+  store: '🛍️',
+};
+
+function formatCategoryIcon(icon?: string | null): string {
+  if (!icon) return '🏷️';
+  const normalized = icon.trim().toLowerCase();
+  return ICON_EMOJI_MAP[normalized] || icon;
+}
+
+function getProductThumb(product: SellerProduct): string | null {
+  if (Array.isArray(product.images) && product.images.length > 0 && product.images[0]) {
+    return product.images[0];
+  }
+  return product.imageUrl || null;
+}
+
+/**
+ * Accepts up to 10MB HD images and optimizes them in-browser to crisp 1280px WebP/JPEG (~150KB)
+ * so Neon DB saves & Vercel/Render page loads stay lightning-fast with sharp visuals.
+ */
+async function optimizeImageToDataUrl(file: File, maxDimension = 1280): Promise<string> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error(`"${file.name}" is not a valid image file.`);
+  }
+  if (file.size > MAX_IMAGE_SIZE_BYTES) {
+    throw new Error(`"${file.name}" exceeds 10 MB. Please choose an image under 10 MB.`);
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const element = new Image();
+      element.onload = () => resolve(element);
+      element.onerror = () => reject(new Error(`Failed to read image "${file.name}".`));
+      element.src = objectUrl;
+    });
+
+    let { width, height } = img;
+    if (width > maxDimension || height > maxDimension) {
+      if (width >= height) {
+        height = Math.round((height * maxDimension) / width);
+        width = maxDimension;
+      } else {
+        width = Math.round((width * maxDimension) / height);
+        height = maxDimension;
+      }
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Could not initialize image optimizer.');
+    }
+
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, width, height);
+
+    let dataUrl = canvas.toDataURL('image/webp', 0.82);
+    if (!dataUrl.startsWith('data:image/webp')) {
+      dataUrl = canvas.toDataURL('image/jpeg', 0.84);
+    }
+
+    // Extra pass only if still unusually heavy (>450KB base64)
+    if (dataUrl.length > 600_000) {
+      dataUrl = canvas.toDataURL('image/jpeg', 0.74);
+    }
+
+    return dataUrl;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
 }
 
 export default function SellerDashboardPage() {
   const { user, isAuthenticated, loading: authLoading } = useAuth();
-  const isAllowed = user?.role === 'SUPPLIER' || user?.role === 'ADMIN';
+  const isSeller = user?.role === 'SUPPLIER' || user?.role === 'ADMIN';
 
-  const [activeTab, setActiveTab] = useState<SellerTab>('products');
-  const [shop, setShop] = useState<Shop | null>(null);
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [products, setProducts] = useState<Product[]>([]);
-  const [orderItems, setOrderItems] = useState<OrderItem[]>([]);
+  const [activeTab, setActiveTab] = useState<SellerTab>('profile');
   const [loading, setLoading] = useState(true);
-  const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [shop, setShop] = useState<SellerShop | null>(null);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [products, setProducts] = useState<SellerProduct[]>([]);
+  const [orderItems, setOrderItems] = useState<SellerOrderItem[]>([]);
 
-  // Shop form state
+  const [notice, setNotice] = useState<{
+    type: 'success' | 'error';
+    text: string;
+    showShopActions?: boolean;
+  } | null>(null);
+
+  // Shop Profile Form State
   const [shopName, setShopName] = useState('');
-  const [shopDesc, setShopDesc] = useState('');
+  const [shopCity, setShopCity] = useState('Kopargaon');
   const [shopPhone, setShopPhone] = useState('');
   const [shopWhatsapp, setShopWhatsapp] = useState('');
   const [shopAddress, setShopAddress] = useState('');
-  const [shopCity, setShopCity] = useState('');
   const [shopPincode, setShopPincode] = useState('');
-  const [shopLat, setShopLat] = useState('19.8808');
-  const [shopLng, setShopLng] = useState('74.4789');
+  const [shopDescription, setShopDescription] = useState('');
+  const [shopLat, setShopLat] = useState('19.8833');
+  const [shopLng, setShopLng] = useState('74.4833');
+  const [shopImageUrl, setShopImageUrl] = useState('');
   const [supportsPickup, setSupportsPickup] = useState(true);
   const [supportsDelivery, setSupportsDelivery] = useState(true);
-  const [deliveryRadiusKm, setDeliveryRadiusKm] = useState('25');
+  const [deliveryRadiusKm, setDeliveryRadiusKm] = useState('10');
   const [savingShop, setSavingShop] = useState(false);
+  const [optimizingShopImg, setOptimizingShopImg] = useState(false);
+  const [locatingGps, setLocatingGps] = useState(false);
 
-  // Product form state (dropdown + manual new category + multi-image upload)
+  // Product Form State
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
   const [prodName, setProdName] = useState('');
-  const [prodCategoryId, setProdCategoryId] = useState('__CUSTOM__');
-  const [customCategoryName, setCustomCategoryName] = useState('');
-  const [prodDesc, setProdDesc] = useState('');
+  const [prodCategoryId, setProdCategoryId] = useState('');
+  const [manualCategory, setManualCategory] = useState('');
   const [prodPrice, setProdPrice] = useState('');
   const [prodMrp, setProdMrp] = useState('');
   const [prodStock, setProdStock] = useState('10');
   const [prodUnit, setProdUnit] = useState('piece');
+  const [prodDescription, setProdDescription] = useState('');
   const [prodImages, setProdImages] = useState<string[]>([]);
+  const [optimizingProdImg, setOptimizingProdImg] = useState(false);
   const [savingProduct, setSavingProduct] = useState(false);
 
-  const loadDashboard = useCallback(async () => {
+  const hydrateShopForm = (s: SellerShop) => {
+    setShopName(s.name || '');
+    setShopCity(s.city || 'Kopargaon');
+    setShopPhone(s.phone || '');
+    setShopWhatsapp(s.whatsapp || '');
+    setShopAddress(s.address || '');
+    setShopPincode(s.pincode || '');
+    setShopDescription(s.description || '');
+    setShopLat(String(s.latitude ?? 19.8833));
+    setShopLng(String(s.longitude ?? 74.4833));
+    setShopImageUrl(s.imageUrl || '');
+    setSupportsPickup(s.supportsPickup ?? true);
+    setSupportsDelivery(s.supportsDelivery ?? true);
+    setDeliveryRadiusKm(String(s.deliveryRadiusKm ?? 10));
+  };
+
+  const loadSellerDashboard = useCallback(async () => {
     setLoading(true);
     try {
-      const [catRes, shopRes, prodRes, ordRes] = await Promise.all([
+      const [shopRes, catRes] = await Promise.all([
+        api.get<{ shop: SellerShop | null }>('/shops/my-shop'),
         api.get<{ categories: Category[] }>('/shops/categories'),
-        api.get<{ shop: Shop | null }>('/shops/my-shop'),
-        api.get<{ products: Product[] }>('/products/my-products'),
-        api.get<{ orderItems: OrderItem[] }>('/orders/seller-orders'),
       ]);
 
-      const cats = catRes.data.categories || [];
-      setCategories(cats);
-      if (cats.length > 0) {
-        setProdCategoryId((prev) => (prev === '__CUSTOM__' ? cats[0].id : prev));
+      const fetchedCategories = catRes.data.categories || [];
+      setCategories(fetchedCategories);
+      if (fetchedCategories.length > 0) {
+        setProdCategoryId((prev) => prev || fetchedCategories[0].id);
       }
 
-      const myShop = shopRes.data.shop;
+      const myShop = shopRes.data.shop || null;
       setShop(myShop);
-      if (myShop) {
-        setShopName(myShop.name);
-        setShopDesc(myShop.description || '');
-        setShopPhone(myShop.phone);
-        setShopWhatsapp(myShop.whatsapp || '');
-        setShopAddress(myShop.address);
-        setShopCity(myShop.city);
-        setShopPincode(myShop.pincode || '');
-        setShopLat(String(myShop.latitude));
-        setShopLng(String(myShop.longitude));
-        setSupportsPickup(myShop.supportsPickup);
-        setSupportsDelivery(myShop.supportsDelivery);
-        setDeliveryRadiusKm(String(myShop.deliveryRadiusKm));
+
+      if (!myShop) {
+        setActiveTab('profile');
+        setProducts([]);
+        setOrderItems([]);
+        return;
       }
 
-      setProducts(prodRes.data.products || []);
-      setOrderItems(ordRes.data.orderItems || []);
+      hydrateShopForm(myShop);
+      setActiveTab((prev) => (prev === 'profile' ? 'products' : prev));
+
+      // Fetch shop products and seller orders in parallel
+      const [productsResult, ordersResult] = await Promise.allSettled([
+        api.get<{ products: SellerProduct[] }>(`/products?shopId=${myShop.id}&limit=100`),
+        api.get<{ items?: SellerOrderItem[]; orders?: SellerOrderItem[] }>('/orders/seller'),
+      ]);
+
+      if (productsResult.status === 'fulfilled') {
+        setProducts(productsResult.value.data.products || []);
+      } else {
+        // Fallback to shop detail endpoint if /products?shopId failed
+        try {
+          const detailRes = await api.get<{ shop: SellerShop & { products?: SellerProduct[] } }>(
+            `/shops/${myShop.slug}`
+          );
+          setProducts(detailRes.data.shop?.products || []);
+        } catch {
+          setProducts([]);
+        }
+      }
+
+      if (ordersResult.status === 'fulfilled') {
+        const d = ordersResult.value.data;
+        setOrderItems(d.items || d.orders || []);
+      } else {
+        setOrderItems([]);
+      }
     } catch (err) {
       setNotice({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Failed to load seller dashboard.',
+        text: err instanceof Error ? err.message : 'Failed to load Seller Hub.',
       });
     } finally {
       setLoading(false);
@@ -132,161 +304,239 @@ export default function SellerDashboardPage() {
   }, []);
 
   useEffect(() => {
-    if (!authLoading && isAuthenticated && isAllowed) {
-      void loadDashboard();
+    if (!authLoading && isAuthenticated && isSeller) {
+      void loadSellerDashboard();
     } else if (!authLoading) {
       setLoading(false);
     }
-  }, [authLoading, isAuthenticated, isAllowed, loadDashboard]);
+  }, [authLoading, isAuthenticated, isSeller, loadSellerDashboard]);
 
-  const handleCaptureShopGps = () => {
-    if (!navigator.geolocation) return;
-    navigator.geolocation.getCurrentPosition((pos) => {
-      setShopLat(pos.coords.latitude.toFixed(6));
-      setShopLng(pos.coords.longitude.toFixed(6));
-    });
+  const handleDetectGps = () => {
+    if (!navigator.geolocation) {
+      setNotice({ type: 'error', text: 'Geolocation is not supported in this browser.' });
+      return;
+    }
+    setLocatingGps(true);
+    setNotice(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setShopLat(pos.coords.latitude.toFixed(6));
+        setShopLng(pos.coords.longitude.toFixed(6));
+        setLocatingGps(false);
+        setNotice({ type: 'success', text: 'Live GPS location captured!' });
+      },
+      () => {
+        setLocatingGps(false);
+        setNotice({
+          type: 'error',
+          text: 'Location permission denied. You can enter coordinates or keep defaults.',
+        });
+      },
+      { enableHighAccuracy: true, timeout: 8000 }
+    );
+  };
+
+  const handleShopImageChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setOptimizingShopImg(true);
+    setNotice(null);
+    try {
+      const optimized = await optimizeImageToDataUrl(file, 1280);
+      setShopImageUrl(optimized);
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to process shop image.',
+      });
+    } finally {
+      setOptimizingShopImg(false);
+      e.target.value = '';
+    }
   };
 
   const handleSaveShop = async (e: FormEvent) => {
     e.preventDefault();
     setSavingShop(true);
     setNotice(null);
+
+    const wasNewShop = !shop;
+
     try {
-      const res = await api.post<{ shop: Shop }>('/shops/my-shop', {
+      const payload = {
         name: shopName.trim(),
-        description: shopDesc.trim(),
+        city: shopCity.trim() || 'India',
         phone: shopPhone.trim(),
-        whatsapp: shopWhatsapp.trim() || shopPhone.trim(),
+        whatsapp: shopWhatsapp.trim() || undefined,
         address: shopAddress.trim(),
-        city: shopCity.trim(),
-        pincode: shopPincode.trim(),
-        latitude: Number(shopLat) || 19.8808,
-        longitude: Number(shopLng) || 74.4789,
+        pincode: shopPincode.trim() || undefined,
+        description: shopDescription.trim() || undefined,
+        latitude: Number(shopLat) || 19.8833,
+        longitude: Number(shopLng) || 74.4833,
+        imageUrl: shopImageUrl || undefined,
         supportsPickup,
         supportsDelivery,
-        deliveryRadiusKm: Number(deliveryRadiusKm) || 25,
+        deliveryRadiusKm: Math.max(1, Number(deliveryRadiusKm) || 10),
+      };
+
+      const res = await api.post<{ shop: SellerShop }>('/shops/my-shop', payload);
+      const savedShop = res.data.shop;
+      setShop(savedShop);
+      hydrateShopForm(savedShop);
+
+      setNotice({
+        type: 'success',
+        text: wasNewShop
+          ? 'Shop profile created! You can now start listing products.'
+          : 'Shop profile saved successfully!',
+        showShopActions: true,
       });
-      setShop(res.data.shop);
-      setNotice({ type: 'success', text: 'Shop profile saved successfully!' });
+
+      // Automatically redirect to Products tab so seller can add products immediately
+      setActiveTab('products');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       setNotice({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Failed to save shop.',
+        text: err instanceof Error ? err.message : 'Failed to save shop profile.',
       });
     } finally {
       setSavingShop(false);
     }
   };
 
-  const handleAddImagesChange = async (e: ChangeEvent<HTMLInputElement>) => {
+  const handleProductImagesChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
 
-    const validFiles = files.filter((f) => f.size <= 2 * 1024 * 1024);
-    if (validFiles.length !== files.length) {
-      setNotice({ type: 'error', text: 'Each image must be under 2 MB.' });
+    const remainingSlots = MAX_PRODUCT_IMAGES - prodImages.length;
+    if (remainingSlots <= 0) {
+      setNotice({
+        type: 'error',
+        text: `You can upload up to ${MAX_PRODUCT_IMAGES} photos per product.`,
+      });
+      e.target.value = '';
+      return;
     }
 
+    setOptimizingProdImg(true);
+    setNotice(null);
     try {
-      const encoded = await Promise.all(validFiles.map((file) => readFileAsDataUrl(file)));
-      setProdImages((prev) => [...prev, ...encoded].slice(0, 5));
-    } catch {
-      setNotice({ type: 'error', text: 'Failed to process selected images.' });
+      const selected = files.slice(0, remainingSlots);
+      const optimizedList = await Promise.all(
+        selected.map((file) => optimizeImageToDataUrl(file, 1280))
+      );
+      setProdImages((prev) => [...prev, ...optimizedList]);
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to process selected images.',
+      });
+    } finally {
+      setOptimizingProdImg(false);
+      e.target.value = '';
     }
-    e.target.value = '';
-  };
-
-  const removeImageAt = (index: number) => {
-    setProdImages((prev) => prev.filter((_, i) => i !== index));
   };
 
   const resetProductForm = () => {
     setEditingProductId(null);
     setProdName('');
-    setCustomCategoryName('');
-    setProdDesc('');
+    setManualCategory('');
     setProdPrice('');
     setProdMrp('');
     setProdStock('10');
     setProdUnit('piece');
+    setProdDescription('');
     setProdImages([]);
-    if (categories.length > 0) {
-      setProdCategoryId(categories[0].id);
-    }
   };
 
-  const handleEditProduct = (product: Product) => {
-    setEditingProductId(product.id);
-    setProdName(product.name);
-    setProdCategoryId(product.categoryId);
-    setCustomCategoryName('');
-    setProdDesc(product.description || '');
-    setProdPrice(String(product.price));
-    setProdMrp(product.mrp ? String(product.mrp) : '');
-    setProdStock(String(product.stock));
-    setProdUnit(product.unit);
-    setProdImages(product.imageUrl ? [product.imageUrl] : []);
+  const handleEditProduct = (prod: SellerProduct) => {
+    setEditingProductId(prod.id);
+    setProdName(prod.name);
+    setProdCategoryId(prod.categoryId || categories[0]?.id || '');
+    setManualCategory('');
+    setProdPrice(String(prod.price));
+    setProdMrp(prod.mrp ? String(prod.mrp) : '');
+    setProdStock(String(prod.stock));
+    setProdUnit(prod.unit || 'piece');
+    setProdDescription(prod.description || '');
+    const existingImgs =
+      Array.isArray(prod.images) && prod.images.length > 0
+        ? prod.images
+        : prod.imageUrl
+          ? [prod.imageUrl]
+          : [];
+    setProdImages(existingImgs);
     setActiveTab('products');
-  };
-
-  const resolveCategoryId = async (): Promise<string> => {
-    const typedCustom = customCategoryName.trim();
-    if (typedCustom) {
-      const existing = categories.find(
-        (c) => c.nameEn.toLowerCase() === typedCustom.toLowerCase()
-      );
-      if (existing) return existing.id;
-
-      const created = await api.post<{ category: Category }>('/shops/categories', {
-        nameEn: typedCustom,
-        nameHi: typedCustom,
-        slug: toSlug(typedCustom) || `cat-${Date.now()}`,
-        icon: '🏷️',
-      });
-      return created.data.category.id;
-    }
-
-    if (prodCategoryId && prodCategoryId !== '__CUSTOM__') {
-      return prodCategoryId;
-    }
-
-    throw new Error('Please select a category or type a new category name.');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleSaveProduct = async (e: FormEvent) => {
     e.preventDefault();
     if (!shop) {
       setNotice({ type: 'error', text: 'Please save your Shop Profile first.' });
-      setActiveTab('shop');
+      setActiveTab('profile');
       return;
     }
 
     setSavingProduct(true);
     setNotice(null);
+
     try {
-      const resolvedCatId = await resolveCategoryId();
+      let targetCategoryId = prodCategoryId;
+
+      if (manualCategory.trim()) {
+        const catRes = await api.post<{ category: Category }>('/shops/categories', {
+          nameEn: manualCategory.trim(),
+          nameHi: manualCategory.trim(),
+          icon: '🏷️',
+        });
+        const createdCat = catRes.data.category;
+        targetCategoryId = createdCat.id;
+        setCategories((prev) =>
+          prev.some((c) => c.id === createdCat.id) ? prev : [...prev, createdCat]
+        );
+        setProdCategoryId(createdCat.id);
+      }
+
+      if (!targetCategoryId) {
+        setNotice({ type: 'error', text: 'Please select or type a product category.' });
+        setSavingProduct(false);
+        return;
+      }
 
       const payload = {
-        categoryId: resolvedCatId,
         name: prodName.trim(),
-        description: prodDesc.trim(),
+        categoryId: targetCategoryId,
         price: Number(prodPrice),
-        mrp: prodMrp ? Number(prodMrp) : undefined,
-        stock: Number(prodStock) || 0,
+        mrp: prodMrp.trim() ? Number(prodMrp) : null,
+        stock: Math.max(0, Number(prodStock) || 0),
         unit: prodUnit.trim() || 'piece',
-        imageUrl: prodImages[0] || undefined,
+        description: prodDescription.trim() || null,
+        images: prodImages,
+        imageUrl: prodImages[0] || null,
       };
 
       if (editingProductId) {
-        await api.patch(`/products/${editingProductId}`, payload);
-        setNotice({ type: 'success', text: 'Product updated!' });
+        const res = await api.patch<{ product: SellerProduct }>(
+          `/products/${editingProductId}`,
+          payload
+        );
+        const updated = res.data.product;
+        setProducts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+        setNotice({ type: 'success', text: `"${updated.name}" updated instantly!` });
       } else {
-        await api.post('/products', payload);
-        setNotice({ type: 'success', text: 'New product added!' });
+        const res = await api.post<{ product: SellerProduct }>('/products', payload);
+        const created = res.data.product;
+        setProducts((prev) => [created, ...prev]);
+        setNotice({
+          type: 'success',
+          text: `"${created.name}" is now live in your shop!`,
+          showShopActions: true,
+        });
       }
 
       resetProductForm();
-      await loadDashboard();
     } catch (err) {
       setNotice({
         type: 'error',
@@ -297,11 +547,14 @@ export default function SellerDashboardPage() {
     }
   };
 
-  const handleDeleteProduct = async (productId: string) => {
+  const handleDeleteProduct = async (prod: SellerProduct) => {
     try {
-      await api.delete(`/products/${productId}`);
-      setProducts((prev) => prev.filter((p) => p.id !== productId));
-      setNotice({ type: 'success', text: 'Product deleted.' });
+      await api.delete(`/products/${prod.id}`);
+      setProducts((prev) => prev.filter((p) => p.id !== prod.id));
+      if (editingProductId === prod.id) {
+        resetProductForm();
+      }
+      setNotice({ type: 'success', text: `Deleted "${prod.name}".` });
     } catch (err) {
       setNotice({
         type: 'error',
@@ -310,13 +563,13 @@ export default function SellerDashboardPage() {
     }
   };
 
-  const handleOrderStatusChange = async (itemId: string, nextStatus: OrderItemStatus) => {
+  const handleUpdateOrderStatus = async (itemId: string, status: string) => {
     try {
-      await api.patch(`/orders/items/${itemId}/status`, { status: nextStatus });
+      await api.patch(`/orders/items/${itemId}/status`, { status });
       setOrderItems((prev) =>
-        prev.map((item) => (item.id === itemId ? { ...item, status: nextStatus } : item))
+        prev.map((item) => (item.id === itemId ? { ...item, status } : item))
       );
-      setNotice({ type: 'success', text: `Order status updated to ${nextStatus}.` });
+      setNotice({ type: 'success', text: `Order status updated to ${status}.` });
     } catch (err) {
       setNotice({
         type: 'error',
@@ -327,37 +580,28 @@ export default function SellerDashboardPage() {
 
   if (authLoading || loading) {
     return (
-      <div className="mx-auto max-w-6xl space-y-4 px-4 py-10 sm:px-6 lg:px-8">
-        <div className="h-28 animate-pulse rounded-3xl bg-slate-200" />
-        <div className="h-64 animate-pulse rounded-2xl bg-slate-100" />
+      <div className="mx-auto max-w-6xl space-y-4 px-4 py-10 sm:px-6">
+        <div className="h-32 animate-pulse rounded-3xl bg-slate-200" />
+        <div className="h-72 animate-pulse rounded-3xl bg-slate-100" />
       </div>
     );
   }
 
-  if (!isAuthenticated || !isAllowed) {
+  if (!isAuthenticated || !isSeller) {
     return (
       <div className="mx-auto max-w-xl px-4 py-16 text-center sm:px-6">
         <div className="rounded-3xl border border-slate-200 bg-surface p-8 shadow-sm">
-          <Store className="mx-auto h-12 w-12 text-gold-600" />
-          <h1 className="mt-4 text-xl font-extrabold text-ink-900">Seller Hub Access</h1>
+          <Store className="mx-auto h-12 w-12 text-brand-600" />
+          <h1 className="mt-4 text-xl font-extrabold text-ink-900">Seller Hub Access Only</h1>
           <p className="mt-1 text-sm text-ink-600">
-            Sign in with a Seller / Artisan account to add products and manage orders.
+            Sign in with a Seller / Artisan account to set up your shop and list products.
           </p>
-          <div className="mt-5 flex justify-center gap-3">
-            <Link
-              to="/login"
-              state={{ from: '/seller' }}
-              className="rounded-xl bg-brand-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-brand-700"
-            >
-              Sign In
-            </Link>
-            <Link
-              to="/register"
-              className="rounded-xl bg-gold-500 px-5 py-2.5 text-sm font-bold text-ink-900 hover:bg-gold-600 hover:text-white"
-            >
-              Become a Seller
-            </Link>
-          </div>
+          <Link
+            to="/login"
+            className="mt-5 inline-flex rounded-xl bg-brand-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-brand-700"
+          >
+            Sign In
+          </Link>
         </div>
       </div>
     );
@@ -365,85 +609,507 @@ export default function SellerDashboardPage() {
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
-      {/* Seller Header */}
-      <div className="flex flex-col gap-4 rounded-3xl bg-gradient-to-r from-ink-900 via-brand-700 to-brand-600 p-6 text-white shadow-md sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-gold-500/20 px-3 py-1 text-xs font-semibold text-gold-100">
-            <Store className="h-3.5 w-3.5 text-gold-500" />
-            Seller Hub
-          </span>
-          <h1 className="mt-2 flex items-center gap-2 text-2xl font-extrabold sm:text-3xl">
-            {shop ? shop.name : 'Set Up Your Shop'}
-            {shop?.isVerified && <BadgeCheck className="h-6 w-6 text-gold-500" />}
-          </h1>
-          <p className="mt-1 text-xs text-brand-100">
-            {shop
-              ? `${shop.city} • ${products.length} products • ${orderItems.length} orders`
-              : 'Save your Shop Profile first to start listing products.'}
-          </p>
-        </div>
+      {/* Header Banner */}
+      <div className="rounded-3xl bg-gradient-to-r from-ink-900 via-brand-700 to-brand-600 p-6 text-white shadow-md sm:p-8">
+        <div className="flex flex-col gap-5 md:flex-row md:items-center md:justify-between">
+          <div>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-gold-100">
+              <Store className="h-3.5 w-3.5 text-gold-400" />
+              Seller Hub
+            </span>
+            <h1 className="mt-2 text-2xl font-extrabold sm:text-3xl">
+              {shop ? shop.name : 'Set Up Your Shop'}
+            </h1>
+            <p className="mt-1 text-xs text-brand-100 sm:text-sm">
+              {shop
+                ? `${shop.city} • ${products.length} products • ${orderItems.length} orders`
+                : 'Save your Shop Profile first to start listing products.'}
+            </p>
+            {shop && (
+              <Link
+                to={`/shop/${shop.slug}`}
+                className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-3.5 py-1.5 text-xs font-bold text-white transition hover:bg-white/25"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                View Live Shop
+              </Link>
+            )}
+          </div>
 
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => setActiveTab('products')}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold transition ${
-              activeTab === 'products'
-                ? 'bg-gold-500 text-ink-900'
-                : 'bg-white/15 text-white hover:bg-white/25'
-            }`}
-          >
-            <Package className="h-4 w-4" />
-            Products ({products.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('orders')}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold transition ${
-              activeTab === 'orders'
-                ? 'bg-gold-500 text-ink-900'
-                : 'bg-white/15 text-white hover:bg-white/25'
-            }`}
-          >
-            <ShoppingBag className="h-4 w-4" />
-            Orders ({orderItems.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('shop')}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold transition ${
-              activeTab === 'shop'
-                ? 'bg-gold-500 text-ink-900'
-                : 'bg-white/15 text-white hover:bg-white/25'
-            }`}
-          >
-            <Store className="h-4 w-4" />
-            Shop Profile
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveTab('products')}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold transition ${
+                activeTab === 'products'
+                  ? 'bg-gold-500 text-ink-900 shadow-sm'
+                  : 'bg-white/15 text-white hover:bg-white/25'
+              }`}
+            >
+              <Package className="h-3.5 w-3.5" />
+              Products ({products.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('orders')}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold transition ${
+                activeTab === 'orders'
+                  ? 'bg-gold-500 text-ink-900 shadow-sm'
+                  : 'bg-white/15 text-white hover:bg-white/25'
+              }`}
+            >
+              <ShoppingBag className="h-3.5 w-3.5" />
+              Orders ({orderItems.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('profile')}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold transition ${
+                activeTab === 'profile'
+                  ? 'bg-gold-500 text-ink-900 shadow-sm'
+                  : 'bg-white/15 text-white hover:bg-white/25'
+              }`}
+            >
+              <Store className="h-3.5 w-3.5" />
+              Shop Profile
+            </button>
+          </div>
         </div>
       </div>
 
+      {/* Feedback Banner with Direct Redirect CTAs */}
       {notice && (
         <div
-          className={`mt-5 rounded-xl px-4 py-3 text-sm font-semibold ${
-            notice.type === 'success' ? 'bg-brand-50 text-brand-700' : 'bg-red-50 text-red-600'
+          className={`mt-5 flex flex-col gap-3 rounded-2xl px-4 py-3.5 text-sm font-semibold sm:flex-row sm:items-center sm:justify-between ${
+            notice.type === 'success'
+              ? 'border border-brand-200 bg-brand-50 text-brand-800'
+              : 'border border-red-200 bg-red-50 text-red-600'
           }`}
         >
-          {notice.text}
+          <div className="flex items-center gap-2">
+            {notice.type === 'success' && <CheckCircle2 className="h-4 w-4 shrink-0 text-brand-600" />}
+            <span>{notice.text}</span>
+          </div>
+          {notice.showShopActions && shop && (
+            <div className="flex flex-wrap items-center gap-2">
+              {activeTab !== 'products' && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('products')}
+                  className="inline-flex items-center gap-1 rounded-xl bg-brand-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-brand-700"
+                >
+                  Add Products
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              )}
+              <Link
+                to={`/shop/${shop.slug}`}
+                className="inline-flex items-center gap-1 rounded-xl bg-white px-3 py-1.5 text-xs font-bold text-brand-700 shadow-2xs hover:bg-slate-50"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                View Live Shop
+              </Link>
+              <Link
+                to="/explore"
+                className="inline-flex items-center gap-1 rounded-xl bg-gold-500 px-3 py-1.5 text-xs font-bold text-ink-900 hover:bg-gold-600 hover:text-white"
+              >
+                Explore Marketplace
+              </Link>
+            </div>
+          )}
         </div>
       )}
 
-      {/* TAB 1: SHOP PROFILE */}
-      {activeTab === 'shop' && (
+      {/* TAB 1: PRODUCTS */}
+      {activeTab === 'products' && (
+        <div className="mt-6 space-y-8">
+          {!shop ? (
+            <div className="rounded-3xl border border-slate-200 bg-surface p-8 text-center shadow-sm">
+              <Store className="mx-auto h-10 w-10 text-brand-600" />
+              <h2 className="mt-3 text-lg font-extrabold text-ink-900">Complete Shop Profile First</h2>
+              <p className="mt-1 text-sm text-ink-600">
+                Save your shop details to unlock product listing.
+              </p>
+              <button
+                type="button"
+                onClick={() => setActiveTab('profile')}
+                className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-5 py-2.5 text-xs font-extrabold text-white hover:bg-brand-700"
+              >
+                Set Up Shop Profile
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            </div>
+          ) : (
+            <>
+              {/* Add / Edit Product Form */}
+              <form
+                onSubmit={handleSaveProduct}
+                className="rounded-3xl border border-slate-200 bg-surface p-6 shadow-sm"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-lg font-extrabold text-ink-900">
+                      {editingProductId ? 'Edit Product' : 'Add New Product'}
+                    </h2>
+                    <p className="text-xs text-ink-600">
+                      Upload HD photos up to 10 MB each — automatically optimized for fast loading.
+                    </p>
+                  </div>
+                  {editingProductId && (
+                    <button
+                      type="button"
+                      onClick={resetProductForm}
+                      className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-bold text-ink-600 hover:bg-slate-50"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      Cancel Edit
+                    </button>
+                  )}
+                </div>
+
+                <div className="mt-5 grid gap-4 sm:grid-cols-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-ink-600">
+                      Product Name
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={prodName}
+                      onChange={(e) => setProdName(e.target.value)}
+                      placeholder="e.g. Handmade Leather Shoes"
+                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-ink-900 focus:border-brand-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-ink-600">
+                      Category
+                    </label>
+                    <select
+                      value={prodCategoryId}
+                      onChange={(e) => setProdCategoryId(e.target.value)}
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-ink-900 focus:border-brand-500 focus:outline-none"
+                    >
+                      {categories.map((cat) => (
+                        <option key={cat.id} value={cat.id}>
+                          {formatCategoryIcon(cat.icon)} {cat.nameEn}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={manualCategory}
+                      onChange={(e) => setManualCategory(e.target.value)}
+                      placeholder="Or type new category manually..."
+                      className="mt-2 w-full rounded-xl border border-dashed border-slate-300 px-3 py-2 text-xs text-ink-900 focus:border-brand-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-ink-600">
+                      Selling Price (₹)
+                    </label>
+                    <input
+                      type="number"
+                      required
+                      min="1"
+                      step="0.01"
+                      value={prodPrice}
+                      onChange={(e) => setProdPrice(e.target.value)}
+                      placeholder="450"
+                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-ink-900 focus:border-brand-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-ink-600">
+                      MRP (Optional)
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      step="0.01"
+                      value={prodMrp}
+                      onChange={(e) => setProdMrp(e.target.value)}
+                      placeholder="650"
+                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-ink-900 focus:border-brand-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-ink-600">
+                      Stock Qty
+                    </label>
+                    <input
+                      type="number"
+                      required
+                      min="0"
+                      value={prodStock}
+                      onChange={(e) => setProdStock(e.target.value)}
+                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-ink-900 focus:border-brand-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-ink-600">
+                      Unit
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={prodUnit}
+                      onChange={(e) => setProdUnit(e.target.value)}
+                      placeholder="piece, pair, kg, set"
+                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-ink-900 focus:border-brand-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-ink-600">
+                      Add Images (Up to {MAX_PRODUCT_IMAGES} • Max 10 MB each)
+                    </label>
+                    <label className="flex cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-brand-300 bg-brand-50/40 px-4 py-3 text-xs font-bold text-brand-700 transition hover:bg-brand-50">
+                      <ImagePlus className="h-4 w-4" />
+                      {optimizingProdImg ? 'Optimizing HD Images...' : 'Choose Product Images'}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        disabled={optimizingProdImg}
+                        onChange={(e) => void handleProductImagesChange(e)}
+                        className="hidden"
+                      />
+                    </label>
+
+                    {prodImages.length > 0 && (
+                      <div className="mt-3 flex flex-wrap gap-2.5">
+                        {prodImages.map((src, idx) => (
+                          <div
+                            key={`${idx}-${src.slice(0, 24)}`}
+                            className="relative h-16 w-16 overflow-hidden rounded-xl border border-slate-200 bg-slate-100"
+                          >
+                            <img
+                              src={src}
+                              alt={`Preview ${idx + 1}`}
+                              className="h-full w-full object-cover"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setProdImages((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              aria-label="Remove image"
+                              className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-black/70 text-white hover:bg-red-600"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-ink-600">
+                      Short Description
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={prodDescription}
+                      onChange={(e) => setProdDescription(e.target.value)}
+                      placeholder="Describe material, craftsmanship, size, or specialty..."
+                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-ink-900 focus:border-brand-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="mt-5 flex flex-wrap items-center gap-3">
+                  <button
+                    type="submit"
+                    disabled={savingProduct || optimizingProdImg}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-5 py-2.5 text-sm font-extrabold text-white shadow-sm transition hover:bg-brand-700 disabled:opacity-60"
+                  >
+                    <Plus className="h-4 w-4" />
+                    {savingProduct
+                      ? 'Saving...'
+                      : editingProductId
+                        ? 'Update Product'
+                        : 'Add Product'}
+                  </button>
+                </div>
+              </form>
+
+              {/* Listed Products Grid */}
+              <div>
+                <h3 className="text-base font-extrabold text-ink-900">
+                  Your Products ({products.length})
+                </h3>
+                {products.length === 0 ? (
+                  <div className="mt-3 rounded-2xl border border-dashed border-slate-200 bg-surface p-8 text-center">
+                    <Package className="mx-auto h-8 w-8 text-slate-400" />
+                    <p className="mt-2 text-sm font-semibold text-ink-600">
+                      No products added yet. Use the form above to add your first product!
+                    </p>
+                  </div>
+                ) : (
+                  <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    {products.map((prod) => {
+                      const thumb = getProductThumb(prod);
+                      return (
+                        <div
+                          key={prod.id}
+                          className="flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-surface shadow-sm"
+                        >
+                          <div className="aspect-[4/3] w-full bg-slate-100">
+                            {thumb ? (
+                              <img
+                                src={thumb}
+                                alt={prod.name}
+                                loading="lazy"
+                                className="h-full w-full object-cover"
+                              />
+                            ) : (
+                              <div className="flex h-full w-full items-center justify-center text-3xl text-slate-400">
+                                🛍️
+                              </div>
+                            )}
+                          </div>
+                          <div className="flex flex-1 flex-col p-4">
+                            <div className="flex items-center justify-between gap-2 text-xs">
+                              <span className="font-bold text-brand-700">
+                                {formatCategoryIcon(prod.category?.icon)}{' '}
+                                {prod.category?.nameEn || 'Local Craft'}
+                              </span>
+                              <span className="font-semibold text-ink-600">
+                                Stock: {prod.stock}
+                              </span>
+                            </div>
+                            <h4 className="mt-1 line-clamp-1 text-sm font-extrabold text-ink-900">
+                              {prod.name}
+                            </h4>
+                            <div className="mt-1 flex items-baseline gap-2">
+                              <span className="text-base font-extrabold text-ink-900">
+                                ₹{prod.price}
+                              </span>
+                              <span className="text-xs text-ink-600">/ {prod.unit}</span>
+                              {prod.mrp && prod.mrp > prod.price && (
+                                <span className="text-xs text-slate-400 line-through">
+                                  ₹{prod.mrp}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="mt-4 flex items-center gap-2 pt-2">
+                              <button
+                                type="button"
+                                onClick={() => handleEditProduct(prod)}
+                                className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl border border-slate-200 py-1.5 text-xs font-bold text-ink-900 hover:bg-slate-50"
+                              >
+                                <Edit3 className="h-3.5 w-3.5" />
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteProduct(prod)}
+                                className="inline-flex items-center justify-center gap-1 rounded-xl bg-red-50 px-3 py-1.5 text-xs font-bold text-red-600 hover:bg-red-100"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                Delete
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* TAB 2: ORDERS */}
+      {activeTab === 'orders' && (
+        <div className="mt-6 rounded-3xl border border-slate-200 bg-surface p-6 shadow-sm">
+          <h2 className="text-lg font-extrabold text-ink-900">
+            Incoming Shop Orders ({orderItems.length})
+          </h2>
+          {orderItems.length === 0 ? (
+            <p className="mt-4 rounded-xl bg-slate-50 p-6 text-center text-sm text-ink-600">
+              No orders received for your shop yet.
+            </p>
+          ) : (
+            <div className="mt-4 divide-y divide-slate-100">
+              {orderItems.map((item) => (
+                <div
+                  key={item.id}
+                  className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div>
+                    <p className="text-sm font-extrabold text-ink-900">
+                      {item.product?.name || 'Product'} × {item.quantity}
+                    </p>
+                    <p className="text-xs text-ink-600">
+                      Order #{item.order?.orderNumber || item.id.slice(0, 8)} •{' '}
+                      {item.order?.customer?.name || item.order?.customerPhone || 'Customer'} •{' '}
+                      {item.order?.fulfillmentType || 'DELIVERY'}
+                    </p>
+                    {item.order?.deliveryAddress && (
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        Address: {item.order.deliveryAddress}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span className="text-sm font-extrabold text-brand-700">
+                      ₹{item.subtotal ?? (item.unitPrice ?? item.price ?? 0) * item.quantity}
+                    </span>
+                    <select
+                      value={item.status || item.order?.status || 'PENDING'}
+                      onChange={(e) => void handleUpdateOrderStatus(item.id, e.target.value)}
+                      className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-ink-900"
+                    >
+                      <option value="PENDING">PENDING</option>
+                      <option value="CONFIRMED">CONFIRMED</option>
+                      <option value="PACKED">PACKED</option>
+                      <option value="OUT_FOR_DELIVERY">OUT FOR DELIVERY</option>
+                      <option value="DELIVERED">DELIVERED</option>
+                      <option value="CANCELLED">CANCELLED</option>
+                    </select>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 3: SHOP PROFILE */}
+      {activeTab === 'profile' && (
         <form
           onSubmit={handleSaveShop}
-          className="mt-6 space-y-4 rounded-2xl border border-slate-200 bg-surface p-6 shadow-sm"
+          className="mt-6 rounded-3xl border border-slate-200 bg-surface p-6 shadow-sm"
         >
-          <h2 className="text-lg font-extrabold text-ink-900">Shop Details</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-lg font-extrabold text-ink-900">Shop Details</h2>
+            <button
+              type="button"
+              onClick={handleDetectGps}
+              disabled={locatingGps}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-brand-50 px-3.5 py-2 text-xs font-bold text-brand-700 hover:bg-brand-100 disabled:opacity-60"
+            >
+              <MapPin className="h-3.5 w-3.5" />
+              {locatingGps ? 'Detecting GPS...' : 'Use My Live GPS Location'}
+            </button>
+          </div>
 
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="mt-5 grid gap-4 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-semibold uppercase text-ink-600">
+              <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-ink-600">
                 Shop Name
               </label>
               <input
@@ -451,12 +1117,13 @@ export default function SellerDashboardPage() {
                 required
                 value={shopName}
                 onChange={(e) => setShopName(e.target.value)}
-                placeholder="Your Business / Shop Name"
-                className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-brand-500 focus:outline-none"
+                placeholder="e.g. Shree Ganesh Pottery"
+                className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-ink-900 focus:border-brand-500 focus:outline-none"
               />
             </div>
+
             <div>
-              <label className="mb-1 block text-xs font-semibold uppercase text-ink-600">
+              <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-ink-600">
                 City / Town
               </label>
               <input
@@ -464,12 +1131,13 @@ export default function SellerDashboardPage() {
                 required
                 value={shopCity}
                 onChange={(e) => setShopCity(e.target.value)}
-                placeholder="City"
-                className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-brand-500 focus:outline-none"
+                placeholder="Kopargaon"
+                className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-ink-900 focus:border-brand-500 focus:outline-none"
               />
             </div>
+
             <div>
-              <label className="mb-1 block text-xs font-semibold uppercase text-ink-600">
+              <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-ink-600">
                 Contact Phone
               </label>
               <input
@@ -478,401 +1146,169 @@ export default function SellerDashboardPage() {
                 value={shopPhone}
                 onChange={(e) => setShopPhone(e.target.value)}
                 placeholder="10-digit mobile number"
-                className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-brand-500 focus:outline-none"
+                className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-ink-900 focus:border-brand-500 focus:outline-none"
               />
             </div>
+
             <div>
-              <label className="mb-1 block text-xs font-semibold uppercase text-ink-600">
+              <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-ink-600">
                 WhatsApp Number
               </label>
               <input
                 type="tel"
                 value={shopWhatsapp}
                 onChange={(e) => setShopWhatsapp(e.target.value)}
-                placeholder="Same as phone if blank"
-                className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-brand-500 focus:outline-none"
+                placeholder="Optional WhatsApp number"
+                className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-ink-900 focus:border-brand-500 focus:outline-none"
               />
             </div>
-          </div>
 
-          <div>
-            <label className="mb-1 block text-xs font-semibold uppercase text-ink-600">
-              Address
-            </label>
-            <input
-              type="text"
-              required
-              value={shopAddress}
-              onChange={(e) => setShopAddress(e.target.value)}
-              placeholder="Street, Area, Landmark"
-              className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-brand-500 focus:outline-none"
-            />
-          </div>
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-ink-600">
+                Full Shop Address
+              </label>
+              <input
+                type="text"
+                required
+                value={shopAddress}
+                onChange={(e) => setShopAddress(e.target.value)}
+                placeholder="Market road, landmark, town, district"
+                className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-ink-900 focus:border-brand-500 focus:outline-none"
+              />
+            </div>
 
-          <div>
-            <label className="mb-1 block text-xs font-semibold uppercase text-ink-600">
-              About Your Business
-            </label>
-            <textarea
-              rows={2}
-              value={shopDesc}
-              onChange={(e) => setShopDesc(e.target.value)}
-              placeholder="What products do you make or sell?"
-              className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm focus:border-brand-500 focus:outline-none"
-            />
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-3">
             <div>
-              <label className="mb-1 block text-xs font-semibold uppercase text-ink-600">
-                Latitude
+              <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-ink-600">
+                Pincode
+              </label>
+              <input
+                type="text"
+                value={shopPincode}
+                onChange={(e) => setShopPincode(e.target.value)}
+                placeholder="423601"
+                className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-ink-900 focus:border-brand-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-ink-600">
+                Delivery Radius (km)
+              </label>
+              <input
+                type="number"
+                min="1"
+                value={deliveryRadiusKm}
+                onChange={(e) => setDeliveryRadiusKm(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-ink-900 focus:border-brand-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-ink-600">
+                Latitude (For Google Maps & Nearby)
               </label>
               <input
                 type="text"
                 value={shopLat}
                 onChange={(e) => setShopLat(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+                className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-ink-900 focus:border-brand-500 focus:outline-none"
               />
             </div>
+
             <div>
-              <label className="mb-1 block text-xs font-semibold uppercase text-ink-600">
-                Longitude
+              <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-ink-600">
+                Longitude (For Google Maps & Nearby)
               </label>
               <input
                 type="text"
                 value={shopLng}
                 onChange={(e) => setShopLng(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+                className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-ink-900 focus:border-brand-500 focus:outline-none"
               />
             </div>
-            <div className="flex items-end">
-              <button
-                type="button"
-                onClick={handleCaptureShopGps}
-                className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-brand-600 bg-brand-50 px-3 py-2 text-xs font-bold text-brand-700 hover:bg-brand-100"
-              >
-                <Navigation className="h-3.5 w-3.5" />
-                Use Current GPS
-              </button>
-            </div>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-5 pt-1 text-sm">
-            <label className="inline-flex items-center gap-2 font-medium text-ink-900">
-              <input
-                type="checkbox"
-                checked={supportsDelivery}
-                onChange={(e) => setSupportsDelivery(e.target.checked)}
-                className="h-4 w-4 accent-brand-600"
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-ink-600">
+                About Your Shop
+              </label>
+              <textarea
+                rows={3}
+                value={shopDescription}
+                onChange={(e) => setShopDescription(e.target.value)}
+                placeholder="Tell customers about your craft, heritage, and local products..."
+                className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-ink-900 focus:border-brand-500 focus:outline-none"
               />
-              Delivery Available
-            </label>
-            <label className="inline-flex items-center gap-2 font-medium text-ink-900">
-              <input
-                type="checkbox"
-                checked={supportsPickup}
-                onChange={(e) => setSupportsPickup(e.target.checked)}
-                className="h-4 w-4 accent-brand-600"
-              />
-              Store Pickup Available
-            </label>
-          </div>
-
-          <button
-            type="submit"
-            disabled={savingShop}
-            className="inline-flex items-center gap-2 rounded-xl bg-brand-600 px-6 py-2.5 text-sm font-bold text-white hover:bg-brand-700 disabled:opacity-60"
-          >
-            <Save className="h-4 w-4" />
-            {savingShop ? 'Saving...' : 'Save Shop Profile'}
-          </button>
-        </form>
-      )}
-
-      {/* TAB 2: ADD / EDIT PRODUCT */}
-      {activeTab === 'products' && (
-        <div className="mt-6 space-y-6">
-          <form
-            onSubmit={handleSaveProduct}
-            className="space-y-4 rounded-2xl border border-slate-200 bg-surface p-6 shadow-sm"
-          >
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg font-extrabold text-ink-900">
-                {editingProductId ? 'Edit Product' : 'Add New Product'}
-              </h2>
-              {editingProductId && (
-                <button
-                  type="button"
-                  onClick={resetProductForm}
-                  className="text-xs font-semibold text-red-600 hover:underline"
-                >
-                  Cancel Edit
-                </button>
-              )}
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              <div>
-                <label className="mb-1 block text-xs font-semibold uppercase text-ink-600">
-                  Product Name
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={prodName}
-                  onChange={(e) => setProdName(e.target.value)}
-                  placeholder="Enter product name"
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-brand-500 focus:outline-none"
-                />
-              </div>
-
-              {/* Dropdown List + Manual New Category */}
-              <div>
-                <label className="mb-1 block text-xs font-semibold uppercase text-ink-600">
-                  Product Category
-                </label>
-                <select
-                  value={prodCategoryId}
-                  onChange={(e) => setProdCategoryId(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 bg-surface px-3.5 py-2.5 text-sm focus:border-brand-500 focus:outline-none"
-                >
-                  {categories.map((cat) => (
-                    <option key={cat.id} value={cat.id}>
-                      {cat.icon ? `${cat.icon} ` : ''}
-                      {cat.nameEn}
-                    </option>
-                  ))}
-                  <option value="__CUSTOM__">+ Type New Category Manually</option>
-                </select>
-                <input
-                  type="text"
-                  value={customCategoryName}
-                  onChange={(e) => setCustomCategoryName(e.target.value)}
-                  placeholder="Or type new category manually..."
-                  className="mt-2 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2 text-xs text-ink-900 focus:border-brand-500 focus:bg-white focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold uppercase text-ink-600">
-                  Selling Price (₹)
-                </label>
-                <input
-                  type="number"
-                  required
-                  min="1"
-                  value={prodPrice}
-                  onChange={(e) => setProdPrice(e.target.value)}
-                  placeholder="250"
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-brand-500 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold uppercase text-ink-600">
-                  MRP (Optional)
-                </label>
-                <input
-                  type="number"
-                  min="1"
-                  value={prodMrp}
-                  onChange={(e) => setProdMrp(e.target.value)}
-                  placeholder="320"
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-brand-500 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold uppercase text-ink-600">
-                  Stock Qty
-                </label>
-                <input
-                  type="number"
-                  required
-                  min="0"
-                  value={prodStock}
-                  onChange={(e) => setProdStock(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-brand-500 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold uppercase text-ink-600">
-                  Unit
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={prodUnit}
-                  onChange={(e) => setProdUnit(e.target.value)}
-                  placeholder="piece / kg / set"
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-brand-500 focus:outline-none"
-                />
-              </div>
-            </div>
-
-            {/* Add Images Option + Short Description */}
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-xs font-semibold uppercase text-ink-600">
-                  Add Images
-                </label>
-                <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-brand-500 bg-brand-50/50 px-4 py-2.5 text-xs font-bold text-brand-700 transition hover:bg-brand-50">
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-ink-600">
+                Shop Cover Photo (Up to 10 MB • Auto HD Optimized)
+              </label>
+              <div className="flex flex-wrap items-center gap-4">
+                <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border-2 border-dashed border-brand-300 bg-brand-50/40 px-4 py-2.5 text-xs font-bold text-brand-700 hover:bg-brand-50">
                   <ImagePlus className="h-4 w-4" />
-                  <span>Choose Product Images</span>
+                  {optimizingShopImg ? 'Optimizing Photo...' : 'Upload Shop Photo'}
                   <input
                     type="file"
                     accept="image/*"
-                    multiple
-                    onChange={(e) => void handleAddImagesChange(e)}
+                    disabled={optimizingShopImg}
+                    onChange={(e) => void handleShopImageChange(e)}
                     className="hidden"
                   />
                 </label>
-
-                {prodImages.length > 0 && (
-                  <div className="mt-2.5 flex flex-wrap gap-2">
-                    {prodImages.map((imgSrc, idx) => (
-                      <div
-                        key={idx}
-                        className="relative h-16 w-16 overflow-hidden rounded-xl border border-slate-200 bg-slate-100"
-                      >
-                        <img
-                          src={imgSrc}
-                          alt={`Preview ${idx + 1}`}
-                          className="h-full w-full object-cover"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => removeImageAt(idx)}
-                          aria-label="Remove image"
-                          className="absolute right-1 top-1 rounded-full bg-black/70 p-0.5 text-white hover:bg-red-600"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      </div>
-                    ))}
+                {shopImageUrl && (
+                  <div className="relative h-16 w-24 overflow-hidden rounded-xl border border-slate-200">
+                    <img
+                      src={shopImageUrl}
+                      alt="Shop cover"
+                      className="h-full w-full object-cover"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShopImageUrl('')}
+                      aria-label="Remove shop photo"
+                      className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-black/70 text-white"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
                   </div>
                 )}
               </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold uppercase text-ink-600">
-                  Short Description
-                </label>
-                <input
-                  type="text"
-                  value={prodDesc}
-                  onChange={(e) => setProdDesc(e.target.value)}
-                  placeholder="Material, size, or product details..."
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-brand-500 focus:outline-none"
-                />
-              </div>
             </div>
 
+            <div className="flex flex-wrap gap-6 sm:col-span-2">
+              <label className="inline-flex items-center gap-2 text-sm font-semibold text-ink-900">
+                <input
+                  type="checkbox"
+                  checked={supportsPickup}
+                  onChange={(e) => setSupportsPickup(e.target.checked)}
+                  className="h-4 w-4 accent-brand-600"
+                />
+                Supports Store Pickup
+              </label>
+              <label className="inline-flex items-center gap-2 text-sm font-semibold text-ink-900">
+                <input
+                  type="checkbox"
+                  checked={supportsDelivery}
+                  onChange={(e) => setSupportsDelivery(e.target.checked)}
+                  className="h-4 w-4 accent-brand-600"
+                />
+                Supports Local Home Delivery
+              </label>
+            </div>
+          </div>
+
+          <div className="mt-6 flex flex-wrap items-center gap-3">
             <button
               type="submit"
-              disabled={savingProduct}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-brand-700 disabled:opacity-60"
+              disabled={savingShop || optimizingShopImg}
+              className="inline-flex items-center gap-2 rounded-xl bg-brand-600 px-6 py-3 text-sm font-extrabold text-white shadow-sm transition hover:bg-brand-700 disabled:opacity-60"
             >
-              <Plus className="h-4 w-4" />
-              {savingProduct ? 'Saving...' : editingProductId ? 'Update Product' : '+ Add Product'}
+              {savingShop ? 'Saving Shop Profile...' : 'Save Shop Profile & Continue'}
+              <ArrowRight className="h-4 w-4" />
             </button>
-          </form>
-
-          {/* Listed Products */}
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {products.map((product) => (
-              <div
-                key={product.id}
-                className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-surface p-4 shadow-sm"
-              >
-                <div>
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-brand-600">{product.category?.nameEn}</span>
-                    <span className="font-semibold text-ink-600">Stock: {product.stock}</span>
-                  </div>
-                  <h3 className="mt-1 text-base font-bold text-ink-900">{product.name}</h3>
-                  <p className="mt-1 text-sm font-extrabold text-ink-900">
-                    ₹{product.price}{' '}
-                    <span className="text-xs font-normal text-ink-600">/ {product.unit}</span>
-                  </p>
-                </div>
-
-                <div className="mt-4 flex items-center gap-2 border-t border-slate-100 pt-3">
-                  <button
-                    type="button"
-                    onClick={() => handleEditProduct(product)}
-                    className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-ink-900 hover:border-brand-500"
-                  >
-                    <Edit3 className="h-3.5 w-3.5 text-brand-600" />
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleDeleteProduct(product.id)}
-                    className="ml-auto inline-flex items-center gap-1 rounded-xl bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-100"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    Delete
-                  </button>
-                </div>
-              </div>
-            ))}
           </div>
-        </div>
-      )}
-
-      {/* TAB 3: INCOMING ORDERS */}
-      {activeTab === 'orders' && (
-        <div className="mt-6 space-y-4">
-          {orderItems.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-300 bg-surface p-10 text-center text-sm text-ink-600">
-              No customer orders received yet.
-            </div>
-          ) : (
-            orderItems.map((item) => (
-              <div
-                key={item.id}
-                className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-surface p-5 shadow-sm sm:flex-row sm:items-center sm:justify-between"
-              >
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-extrabold text-brand-700">
-                      {item.order?.orderNumber}
-                    </span>
-                    <span className="rounded-lg bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-ink-900">
-                      {item.order?.fulfillmentType} • {item.order?.paymentMethod}
-                    </span>
-                  </div>
-                  <h3 className="text-base font-bold text-ink-900">
-                    {item.product?.name} × {item.quantity} = ₹{item.quantity * item.unitPrice}
-                  </h3>
-                  <p className="text-xs text-ink-600">
-                    Customer: {item.order?.customer?.name} ({item.order?.customerPhone})
-                    {item.order?.shippingAddress ? ` • ${item.order.shippingAddress}` : ''}
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <label className="text-xs font-semibold text-ink-600">Status:</label>
-                  <select
-                    value={item.status}
-                    onChange={(e) =>
-                      void handleOrderStatusChange(item.id, e.target.value as OrderItemStatus)
-                    }
-                    className="rounded-xl border border-slate-200 bg-surface px-3 py-2 text-xs font-bold text-ink-900 focus:border-brand-500 focus:outline-none"
-                  >
-                    {ORDER_STATUSES.map((st) => (
-                      <option key={st} value={st}>
-                        {st}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-            ))
-          )}
-        </div>
+        </form>
       )}
     </div>
   );
