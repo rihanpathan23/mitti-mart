@@ -1,0 +1,276 @@
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  Calendar,
+  CheckCircle2,
+  Clock,
+  CreditCard,
+  LogIn,
+  MapPin,
+  MessageCircle,
+  Package,
+  Phone,
+  ShoppingBag,
+  Store,
+  Truck,
+  XCircle,
+} from 'lucide-react';
+import { api, Order, OrderItemStatus } from '../lib/api';
+import { useAuth } from '../context/AuthContext';
+
+const STATUS_BADGE: Record<OrderItemStatus, { label: string; className: string }> = {
+  PENDING: { label: 'Pending Confirmation', className: 'bg-gold-50 text-gold-600 border-gold-500/30' },
+  CONFIRMED: { label: 'Confirmed', className: 'bg-brand-50 text-brand-700 border-brand-500/30' },
+  READY: { label: 'Ready for Pickup / Dispatch', className: 'bg-sky-50 text-sky-700 border-sky-200' },
+  DELIVERED: { label: 'Delivered', className: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+  CANCELLED: { label: 'Cancelled', className: 'bg-red-50 text-red-600 border-red-200' },
+};
+
+export default function OrdersPage() {
+  const { isAuthenticated, loading: authLoading } = useAuth();
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (authLoading) return;
+    if (!isAuthenticated) {
+      setLoading(false);
+      return;
+    }
+
+    let active = true;
+    const loadOrders = async () => {
+      setLoading(true);
+      setError('');
+      try {
+        const res = await api.get<{ orders: Order[] }>('/orders/my-orders');
+        if (active) setOrders(res.data.orders || []);
+      } catch (err) {
+        if (active) setError(err instanceof Error ? err.message : 'Failed to load orders.');
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+
+    void loadOrders();
+    return () => {
+      active = false;
+    };
+  }, [authLoading, isAuthenticated]);
+
+  if (authLoading || loading) {
+    return (
+      <div className="mx-auto max-w-5xl space-y-4 px-4 py-10 sm:px-6 lg:px-8">
+        <div className="h-10 w-48 animate-pulse rounded-xl bg-slate-200" />
+        <div className="h-44 animate-pulse rounded-2xl bg-slate-100" />
+        <div className="h-44 animate-pulse rounded-2xl bg-slate-100" />
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return (
+      <div className="mx-auto max-w-xl px-4 py-16 text-center sm:px-6">
+        <div className="rounded-3xl border border-slate-200 bg-surface p-8 shadow-sm">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-50 text-brand-600">
+            <Package className="h-7 w-7" />
+          </div>
+          <h1 className="mt-4 text-xl font-extrabold text-ink-900">Sign in to View Orders</h1>
+          <p className="mt-1 text-sm text-ink-600">
+            Track your local artisan orders, pickup status, and seller contact details.
+          </p>
+          <Link
+            to="/login"
+            state={{ from: '/orders' }}
+            className="mt-5 inline-flex items-center gap-2 rounded-xl bg-brand-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-brand-700"
+          >
+            <LogIn className="h-4 w-4" />
+            Sign In
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-extrabold text-ink-900 sm:text-3xl">My Orders</h1>
+          <p className="mt-1 text-xs text-ink-600 sm:text-sm">
+            Track live fulfillment status from each local seller
+          </p>
+        </div>
+        <Link
+          to="/explore"
+          className="inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-4 py-2 text-xs font-bold text-white hover:bg-brand-700"
+        >
+          <ShoppingBag className="h-3.5 w-3.5" />
+          Shop More
+        </Link>
+      </div>
+
+      {error && (
+        <div className="mt-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-600">
+          {error}
+        </div>
+      )}
+
+      {orders.length === 0 ? (
+        <div className="mt-6 rounded-3xl border border-dashed border-slate-300 bg-surface p-10 text-center">
+          <Package className="mx-auto h-10 w-10 text-slate-400" />
+          <h2 className="mt-3 text-base font-bold text-ink-900">No orders placed yet</h2>
+          <p className="mt-1 text-xs text-ink-600">
+            Browse nearby shops and add handcrafted products to your cart.
+          </p>
+          <Link
+            to="/explore"
+            className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-brand-700"
+          >
+            Explore Nearby
+          </Link>
+        </div>
+      ) : (
+        <div className="mt-6 space-y-5">
+          {orders.map((order) => (
+            <article
+              key={order.id}
+              className="overflow-hidden rounded-2xl border border-slate-200 bg-surface shadow-sm"
+            >
+              {/* Order Header */}
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/80 px-5 py-4">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-extrabold text-brand-700">
+                      {order.orderNumber}
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-brand-50 px-2 py-0.5 text-[11px] font-semibold text-brand-700">
+                      {order.fulfillmentType === 'DELIVERY' ? (
+                        <Truck className="h-3 w-3" />
+                      ) : (
+                        <Package className="h-3 w-3" />
+                      )}
+                      {order.fulfillmentType}
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-gold-50 px-2 py-0.5 text-[11px] font-semibold text-gold-600">
+                      <CreditCard className="h-3 w-3" />
+                      {order.paymentMethod} ({order.paymentStatus})
+                    </span>
+                  </div>
+                  <p className="flex items-center gap-1.5 text-xs text-ink-600">
+                    <Calendar className="h-3.5 w-3.5" />
+                    {new Date(order.createdAt).toLocaleDateString('en-IN', {
+                      day: 'numeric',
+                      month: 'short',
+                      year: 'numeric',
+                    })}
+                    {order.shippingAddress && (
+                      <span className="inline-flex items-center gap-1">
+                        • <MapPin className="h-3 w-3 text-gold-600" /> {order.shippingAddress}
+                      </span>
+                    )}
+                  </p>
+                </div>
+
+                <div className="text-right">
+                  <p className="text-xs text-ink-600">Order Total</p>
+                  <p className="text-lg font-extrabold text-ink-900">₹{order.totalAmount}</p>
+                </div>
+              </div>
+
+              {/* Order Items */}
+              <div className="divide-y divide-slate-100">
+                {order.items.map((item) => {
+                  const badge = STATUS_BADGE[item.status] || STATUS_BADGE.PENDING;
+                  const cleanWa = (item.shop?.whatsapp || item.shop?.phone || '').replace(
+                    /[^0-9]/g,
+                    ''
+                  );
+                  const waNumber = cleanWa.length === 10 ? `91${cleanWa}` : cleanWa;
+
+                  return (
+                    <div
+                      key={item.id}
+                      className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div className="flex items-center gap-3.5">
+                        <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-slate-100 text-2xl">
+                          {item.product?.imageUrl ? (
+                            <img
+                              src={item.product.imageUrl}
+                              alt={item.product.name}
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            '🏺'
+                          )}
+                        </div>
+                        <div>
+                          <h3 className="text-sm font-bold text-ink-900">
+                            {item.product?.name || 'Product'}
+                          </h3>
+                          <p className="text-xs text-ink-600">
+                            Qty: {item.quantity} ({item.product?.unit || 'unit'}) × ₹{item.unitPrice}{' '}
+                            = <span className="font-bold text-ink-900">₹{item.quantity * item.unitPrice}</span>
+                          </p>
+                          {item.shop && (
+                            <Link
+                              to={`/shop/${item.shop.slug}`}
+                              className="mt-0.5 inline-flex items-center gap-1 text-xs font-semibold text-brand-600 hover:text-brand-700"
+                            >
+                              <Store className="h-3 w-3" />
+                              {item.shop.name}
+                            </Link>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-bold ${badge.className}`}
+                        >
+                          {item.status === 'DELIVERED' ? (
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                          ) : item.status === 'CANCELLED' ? (
+                            <XCircle className="h-3.5 w-3.5" />
+                          ) : (
+                            <Clock className="h-3.5 w-3.5" />
+                          )}
+                          {badge.label}
+                        </span>
+
+                        {item.shop?.phone && (
+                          <a
+                            href={`tel:${item.shop.phone}`}
+                            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-ink-900 hover:border-brand-500"
+                            title="Call Seller"
+                          >
+                            <Phone className="h-3.5 w-3.5 text-brand-600" />
+                          </a>
+                        )}
+                        {waNumber && (
+                          <a
+                            href={`https://wa.me/${waNumber}?text=${encodeURIComponent(
+                              `Namaste! Regarding my MITTI MART order ${order.orderNumber}.`
+                            )}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-ink-900 hover:border-brand-500"
+                            title="WhatsApp Seller"
+                          >
+                            <MessageCircle className="h-3.5 w-3.5 text-gold-600" />
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
