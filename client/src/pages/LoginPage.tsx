@@ -1,13 +1,8 @@
 import { FormEvent, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Eye, EyeOff, Lock, LogIn, Mail, Sparkles } from 'lucide-react';
+import { Eye, EyeOff, Lock, LogIn, Mail } from 'lucide-react';
 import MittiMartLogo from '../components/MittiMartLogo';
 import { useAuth } from '../context/AuthContext';
-
-const DEMO_ACCOUNTS = [
-  { label: 'Customer', email: 'customer@mittimart.in', password: 'Customer@123' },
-  { label: 'Artisan Seller', email: 'artisan@mittimart.in', password: 'Seller@123' },
-];
 
 export default function LoginPage() {
   const { login } = useAuth();
@@ -54,7 +49,7 @@ export default function LoginPage() {
             Welcome Back
           </h1>
           <p className="mt-1 text-sm text-ink-600">
-            Sign in to explore nearby shops, track orders, or manage your store.
+            Sign in to explore local businesses, track orders, or manage your store.
           </p>
         </div>
 
@@ -116,30 +111,6 @@ export default function LoginPage() {
             {submitting ? 'Signing in...' : 'Sign In'}
           </button>
         </form>
-
-        {/* Quick Demo Fill */}
-        <div className="mt-6 rounded-2xl border border-brand-100 bg-brand-50/50 p-3.5">
-          <p className="flex items-center gap-1.5 text-xs font-bold text-brand-700">
-            <Sparkles className="h-3.5 w-3.5 text-gold-600" />
-            Quick Demo Login (1-Tap Fill)
-          </p>
-          <div className="mt-2.5 grid grid-cols-2 gap-2">
-            {DEMO_ACCOUNTS.map((demo) => (
-              <button
-                key={demo.label}
-                type="button"
-                onClick={() => {
-                  setEmail(demo.email);
-                  setPassword(demo.password);
-                  setError('');
-                }}
-                className="rounded-xl border border-brand-500/30 bg-surface px-3 py-1.5 text-xs font-semibold text-ink-900 transition hover:border-brand-600 hover:bg-brand-50"
-              >
-                {demo.label}
-              </button>
-            ))}
-          </div>
-        </div>
 
         <p className="mt-6 text-center text-sm text-ink-600">
           New to MITTI MART?{' '}
