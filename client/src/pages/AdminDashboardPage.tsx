@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import {
   BadgeCheck,
   Check,
+  Copy,
   Crown,
   FolderPlus,
   PauseCircle,
@@ -11,6 +12,7 @@ import {
   Trash2,
   UserCheck,
   UserMinus,
+  UserPlus,
   X,
 } from 'lucide-react';
 import { api, Category, Order, Shop, User as AuthUser } from '../lib/api';
@@ -39,6 +41,23 @@ type AdminOrder = Order & {
   };
 };
 
+const ICON_EMOJI_MAP: Record<string, string> = {
+  flame: '🏺',
+  shirt: '🧵',
+  sparkles: '✨',
+  leaf: '🌾',
+  utensils: '🌶️',
+  trees: '🎋',
+  gem: '💍',
+  store: '🛍️',
+};
+
+function formatCategoryIcon(icon?: string | null): string {
+  if (!icon) return '🛍️';
+  const key = icon.trim().toLowerCase();
+  return ICON_EMOJI_MAP[key] || icon;
+}
+
 function toSlug(value: string): string {
   return value
     .toLowerCase()
@@ -50,17 +69,21 @@ function toSlug(value: string): string {
 export default function AdminDashboardPage() {
   const { user, isAuthenticated, loading: authLoading } = useAuth();
   const isAdmin = user?.role === 'ADMIN';
-  const isMainAdmin = Boolean((user as AdminMemberUser | null)?.isMainAdmin);
+  const initialIsMainAdmin = Boolean((user as AdminMemberUser | null)?.isMainAdmin);
 
+  const [canManageAdmins, setCanManageAdmins] = useState<boolean>(initialIsMainAdmin);
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [shops, setShops] = useState<Shop[]>([]);
   const [orders, setOrders] = useState<AdminOrder[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
 
-  // WhatsApp-style Main Admin approval state
+  // Main Admin requests & direct admin management state
   const [pendingRequests, setPendingRequests] = useState<AdminMemberUser[]>([]);
   const [adminsList, setAdminsList] = useState<AdminMemberUser[]>([]);
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
+  const [grantEmail, setGrantEmail] = useState('');
+  const [grantingAdmin, setGrantingAdmin] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
 
   // New business category form state
   const [newCatEn, setNewCatEn] = useState('');
@@ -74,10 +97,16 @@ export default function AdminDashboardPage() {
   const loadAdminData = useCallback(async () => {
     setLoading(true);
     try {
-      const [overviewRes, shopsRes, catRes] = await Promise.all([
+      const [overviewRes, shopsRes, catRes, reqResult] = await Promise.all([
         api.get<{ stats: AdminStats; recentOrders: AdminOrder[] }>('/orders/admin/overview'),
         api.get<{ shops: Shop[] }>('/shops?includeUnverified=true'),
         api.get<{ categories: Category[] }>('/shops/categories'),
+        api
+          .get<{ pendingRequests: AdminMemberUser[]; admins: AdminMemberUser[] }>(
+            '/auth/admin-requests'
+          )
+          .then((res) => ({ ok: true as const, data: res.data }))
+          .catch(() => ({ ok: false as const, data: null })),
       ]);
 
       setStats(overviewRes.data.stats || null);
@@ -85,13 +114,14 @@ export default function AdminDashboardPage() {
       setShops(shopsRes.data.shops || []);
       setCategories(catRes.data.categories || []);
 
-      if (isMainAdmin) {
-        const reqRes = await api.get<{
-          pendingRequests: AdminMemberUser[];
-          admins: AdminMemberUser[];
-        }>('/auth/admin-requests');
-        setPendingRequests(reqRes.data.pendingRequests || []);
-        setAdminsList(reqRes.data.admins || []);
+      if (reqResult.ok && reqResult.data) {
+        setCanManageAdmins(true);
+        setPendingRequests(reqResult.data.pendingRequests || []);
+        setAdminsList(reqResult.data.admins || []);
+      } else {
+        setCanManageAdmins(false);
+        setPendingRequests([]);
+        setAdminsList([]);
       }
     } catch (err) {
       setNotice({
@@ -101,7 +131,7 @@ export default function AdminDashboardPage() {
     } finally {
       setLoading(false);
     }
-  }, [isMainAdmin]);
+  }, []);
 
   useEffect(() => {
     if (!authLoading && isAuthenticated && isAdmin) {
@@ -110,6 +140,43 @@ export default function AdminDashboardPage() {
       setLoading(false);
     }
   }, [authLoading, isAuthenticated, isAdmin, loadAdminData]);
+
+  const handleCopyInviteLink = async () => {
+    const url = `${window.location.origin}/admin-login`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      setNotice({ type: 'success', text: `Share this Admin Portal URL: ${url}` });
+    }
+  };
+
+  const handleGrantAdminByEmail = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!grantEmail.trim()) return;
+
+    setGrantingAdmin(true);
+    setNotice(null);
+    try {
+      const res = await api.post<{ user: AdminMemberUser }>('/auth/admin-grant', {
+        email: grantEmail.trim(),
+      });
+      setGrantEmail('');
+      setNotice({
+        type: 'success',
+        text: res.message || 'Admin access granted successfully.',
+      });
+      await loadAdminData();
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to grant admin access.',
+      });
+    } finally {
+      setGrantingAdmin(false);
+    }
+  };
 
   const handleAdminRequestAction = async (
     targetUserId: string,
@@ -166,7 +233,9 @@ export default function AdminDashboardPage() {
         slug: toSlug(newCatEn) || `category-${Date.now()}`,
         icon: newCatIcon.trim() || '🛍️',
       });
-      setCategories((prev) => [...prev, res.data.category]);
+      setCategories((prev) =>
+        prev.some((c) => c.id === res.data.category.id) ? prev : [...prev, res.data.category]
+      );
       setNewCatEn('');
       setNewCatHi('');
       setNewCatIcon('🛍️');
@@ -217,10 +286,10 @@ export default function AdminDashboardPage() {
             This dashboard is available only to approved MITTI MART administrators.
           </p>
           <Link
-            to="/login"
+            to="/admin-login"
             className="mt-5 inline-flex rounded-xl bg-brand-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-brand-700"
           >
-            Sign In
+            Go to Admin Login
           </Link>
         </div>
       </div>
@@ -234,18 +303,24 @@ export default function AdminDashboardPage() {
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-gold-500/20 px-3 py-1 text-xs font-semibold text-gold-100">
             <ShieldCheck className="h-3.5 w-3.5 text-gold-500" />
-            {isMainAdmin ? 'Main Admin Control Center' : 'Admin Control Center'}
+            {canManageAdmins ? 'Main Admin Control Center' : 'Admin Control Center'}
           </span>
-          {isMainAdmin && (
+          {canManageAdmins && (
             <span className="inline-flex items-center gap-1 rounded-full bg-gold-500 px-2.5 py-0.5 text-[11px] font-extrabold text-ink-900">
               <Crown className="h-3 w-3" />
               MAIN ADMIN
             </span>
           )}
+          {canManageAdmins && pendingRequests.length > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-red-500 px-2.5 py-0.5 text-[11px] font-extrabold text-white">
+              {pendingRequests.length} Pending Request{pendingRequests.length > 1 ? 's' : ''}
+            </span>
+          )}
         </div>
         <h1 className="mt-2 text-2xl font-extrabold sm:text-3xl">MITTI MART Admin</h1>
         <p className="mt-1 text-xs text-brand-100 sm:text-sm">
-          Manage business tabs, verify shops, monitor orders, and control admin access.
+          Manage business tabs, verify shops, monitor orders, and control admin access directly from
+          this dashboard.
         </p>
       </div>
 
@@ -285,71 +360,116 @@ export default function AdminDashboardPage() {
         </div>
       )}
 
-      {/* WhatsApp-Style Main Admin Requests & Admin Members Panel */}
-      {isMainAdmin && (
+      {/* WhatsApp-Style Main Admin Panel (Direct in Website — Zero Database Tool Needed) */}
+      {canManageAdmins && (
         <section className="mt-8 rounded-2xl border border-gold-500/40 bg-surface p-6 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h2 className="flex items-center gap-2 text-lg font-extrabold text-ink-900">
                 <UserCheck className="h-5 w-5 text-brand-600" />
-                Admin Access Requests ({pendingRequests.length})
+                Manage Admins & Access Requests ({pendingRequests.length} pending)
               </h2>
               <p className="text-xs text-ink-600">
-                Approve or reject incoming admin requests and manage active admins.
+                Approve incoming requests from /admin-login, add any registered user as Admin, or
+                revoke access anytime.
               </p>
             </div>
+
+            <button
+              type="button"
+              onClick={() => void handleCopyInviteLink()}
+              className="inline-flex items-center gap-1.5 self-start rounded-xl border border-brand-200 bg-brand-50 px-3.5 py-2 text-xs font-extrabold text-brand-700 transition hover:bg-brand-100 sm:self-center"
+            >
+              {copiedLink ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+              {copiedLink ? 'Portal Link Copied!' : 'Copy Admin Request Link'}
+            </button>
           </div>
 
-          <div className="mt-4 space-y-3">
-            {pendingRequests.length === 0 ? (
-              <p className="rounded-xl bg-slate-50 px-4 py-3 text-xs text-ink-600">
-                No pending admin requests right now.
-              </p>
-            ) : (
-              pendingRequests.map((reqUser) => {
-                const isBusy = busyUserId === reqUser.id;
-                return (
-                  <div
-                    key={reqUser.id}
-                    className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div>
-                      <p className="text-sm font-extrabold text-ink-900">{reqUser.name}</p>
-                      <p className="text-xs text-ink-600">
-                        {reqUser.email}
-                        {reqUser.phone ? ` • ${reqUser.phone}` : ''}
-                      </p>
-                      {reqUser.adminRequestReason && (
-                        <p className="mt-1 text-xs font-medium text-brand-700">
-                          Reason: {reqUser.adminRequestReason}
-                        </p>
-                      )}
-                    </div>
+          {/* Direct Add Admin by Email */}
+          <form
+            onSubmit={handleGrantAdminByEmail}
+            className="mt-4 flex flex-col gap-2.5 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:flex-row sm:items-center"
+          >
+            <div className="flex-1">
+              <label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-ink-600">
+                Add New Admin Directly (Registered Email)
+              </label>
+              <input
+                type="email"
+                required
+                value={grantEmail}
+                onChange={(e) => setGrantEmail(e.target.value)}
+                placeholder="Enter registered user's email (e.g. faculty@college.edu)"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-ink-900 focus:border-brand-500 focus:outline-none"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={grantingAdmin}
+              className="inline-flex items-center justify-center gap-1.5 self-stretch rounded-xl bg-brand-600 px-4 py-2.5 text-xs font-extrabold text-white transition hover:bg-brand-700 disabled:opacity-50 sm:mt-5 sm:self-auto"
+            >
+              <UserPlus className="h-4 w-4" />
+              {grantingAdmin ? 'Adding...' : 'Make Admin'}
+            </button>
+          </form>
 
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => void handleAdminRequestAction(reqUser.id, 'APPROVE')}
-                        className="inline-flex items-center gap-1 rounded-xl bg-brand-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-brand-700 disabled:opacity-50"
-                      >
-                        <Check className="h-3.5 w-3.5" />
-                        Approve
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => void handleAdminRequestAction(reqUser.id, 'REJECT')}
-                        className="inline-flex items-center gap-1 rounded-xl bg-red-50 px-3.5 py-2 text-xs font-bold text-red-600 hover:bg-red-100 disabled:opacity-50"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                        Reject
-                      </button>
+          {/* Pending Requests List */}
+          <div className="mt-5">
+            <h3 className="text-xs font-extrabold uppercase tracking-wider text-ink-600">
+              Pending Admin Requests ({pendingRequests.length})
+            </h3>
+            <div className="mt-3 space-y-3">
+              {pendingRequests.length === 0 ? (
+                <p className="rounded-xl bg-slate-50 px-4 py-3 text-xs text-ink-600">
+                  No pending admin requests right now. Share the Admin Request Link above when
+                  someone needs admin access.
+                </p>
+              ) : (
+                pendingRequests.map((reqUser) => {
+                  const isBusy = busyUserId === reqUser.id;
+                  return (
+                    <div
+                      key={reqUser.id}
+                      className="flex flex-col gap-3 rounded-2xl border border-gold-500/30 bg-gold-50/30 p-4 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div>
+                        <p className="text-sm font-extrabold text-ink-900">{reqUser.name}</p>
+                        <p className="text-xs text-ink-600">
+                          {reqUser.email}
+                          {reqUser.phone ? ` • ${reqUser.phone}` : ''}
+                        </p>
+                        {reqUser.adminRequestReason && (
+                          <p className="mt-1 text-xs font-medium text-brand-700">
+                            Reason: {reqUser.adminRequestReason}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleAdminRequestAction(reqUser.id, 'APPROVE')}
+                          className="inline-flex items-center gap-1 rounded-xl bg-brand-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-brand-700 disabled:opacity-50"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleAdminRequestAction(reqUser.id, 'REJECT')}
+                          className="inline-flex items-center gap-1 rounded-xl bg-red-50 px-3.5 py-2 text-xs font-bold text-red-600 hover:bg-red-100 disabled:opacity-50"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                          Reject
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                );
-              })
-            )}
+                  );
+                })
+              )}
+            </div>
           </div>
 
           {/* Active Admins List */}
@@ -362,14 +482,14 @@ export default function AdminDashboardPage() {
                 {adminsList.map((adm) => (
                   <div
                     key={adm.id}
-                    className="flex items-center justify-between rounded-xl border border-slate-200 px-3.5 py-2.5"
+                    className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 px-3.5 py-2.5"
                   >
                     <div className="min-w-0">
                       <p className="truncate text-xs font-bold text-ink-900">{adm.name}</p>
                       <p className="truncate text-[11px] text-ink-600">{adm.email}</p>
                     </div>
                     {adm.isMainAdmin ? (
-                      <span className="rounded-lg bg-gold-100 px-2 py-0.5 text-[10px] font-extrabold text-ink-900">
+                      <span className="shrink-0 rounded-lg bg-gold-100 px-2 py-0.5 text-[10px] font-extrabold text-ink-900">
                         Main Admin
                       </span>
                     ) : (
@@ -377,7 +497,7 @@ export default function AdminDashboardPage() {
                         type="button"
                         disabled={busyUserId === adm.id}
                         onClick={() => void handleAdminRequestAction(adm.id, 'REVOKE')}
-                        className="inline-flex items-center gap-1 rounded-lg bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-600 hover:bg-red-100 disabled:opacity-50"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-600 hover:bg-red-100 disabled:opacity-50"
                       >
                         <UserMinus className="h-3 w-3" />
                         Remove
@@ -437,7 +557,7 @@ export default function AdminDashboardPage() {
               className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-ink-900"
             >
               <span>
-                {cat.icon} {cat.nameEn}
+                {formatCategoryIcon(cat.icon)} {cat.nameEn}
               </span>
               <button
                 type="button"
