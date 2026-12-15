@@ -16,6 +16,20 @@ import MittiMartLogo from '../components/MittiMartLogo';
 import { useAuth } from '../context/AuthContext';
 import { SUPPORTED_LANGUAGES, SupportedLangCode } from '../i18n';
 
+function normalizeIndianMobile(raw: string): string | null {
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) {
+    return digits.slice(2);
+  }
+  if (digits.length === 11 && digits.startsWith('0')) {
+    return digits.slice(1);
+  }
+  if (digits.length === 10) {
+    return digits;
+  }
+  return null;
+}
+
 export default function RegisterPage() {
   const { i18n } = useTranslation();
   const { register } = useAuth();
@@ -34,6 +48,12 @@ export default function RegisterPage() {
     e.preventDefault();
     setError('');
 
+    const cleanPhone = normalizeIndianMobile(phone);
+    if (!cleanPhone) {
+      setError('Please enter a valid 10-digit mobile number.');
+      return;
+    }
+
     if (password.length < 6) {
       setError('Password must be at least 6 characters long.');
       return;
@@ -51,8 +71,8 @@ export default function RegisterPage() {
 
       const createdUser = await register({
         name: name.trim(),
-        email: email.trim(),
-        phone: phone.trim() || undefined,
+        email: email.trim().toLowerCase(),
+        phone: cleanPhone,
         password,
         role,
         preferredLang,
@@ -79,7 +99,7 @@ export default function RegisterPage() {
             Join MITTI MART
           </h1>
           <p className="mt-1 text-sm text-ink-600">
-            Create your free account to shop locally or sell your handcrafted goods.
+            Create your free account (one account per mobile number &amp; email).
           </p>
         </div>
 
@@ -157,16 +177,17 @@ export default function RegisterPage() {
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-ink-600">
-                Email Address
+                Mobile Number (Used for Login)
               </label>
               <div className="relative">
-                <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <Phone className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
-                  type="email"
+                  type="tel"
                   required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@example.com"
+                  autoComplete="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="10-digit mobile number"
                   className="w-full rounded-xl border border-slate-200 py-2.5 pl-10 pr-3.5 text-sm text-ink-900 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
                 />
               </div>
@@ -174,15 +195,17 @@ export default function RegisterPage() {
 
             <div>
               <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-ink-600">
-                Phone Number
+                Email Address
               </label>
               <div className="relative">
-                <Phone className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
-                  type="tel"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="10-digit mobile"
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
                   className="w-full rounded-xl border border-slate-200 py-2.5 pl-10 pr-3.5 text-sm text-ink-900 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
                 />
               </div>
@@ -199,6 +222,7 @@ export default function RegisterPage() {
                 type={showPassword ? 'text' : 'password'}
                 required
                 minLength={6}
+                autoComplete="new-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Create a strong password"
@@ -236,7 +260,7 @@ export default function RegisterPage() {
         <p className="mt-6 text-center text-sm text-ink-600">
           Already have an account?{' '}
           <Link to="/login" className="font-bold text-brand-600 hover:text-brand-700">
-            Sign in
+            Sign in with Mobile Number
           </Link>
         </p>
       </div>
