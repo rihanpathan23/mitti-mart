@@ -11,6 +11,11 @@ import { AuthRequest, requireAuth, requireRole } from '../middleware/auth.middle
 
 const router = Router();
 
+const TX_OPTIONS = {
+  maxWait: 10000,
+  timeout: 25000,
+};
+
 const generateOrderNumber = (): string => {
   const now = new Date();
   const datePart = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(
@@ -36,13 +41,15 @@ router.post('/', requireAuth, async (req: AuthRequest, res: Response): Promise<v
       paymentMethod,
       fulfillmentType,
       shippingAddress,
+      deliveryAddress,
       customerPhone,
       notes,
     } = req.body as {
       items?: Array<{ productId?: string; quantity?: number }>;
-      paymentMethod?: PaymentMethod;
-      fulfillmentType?: FulfillmentType;
+      paymentMethod?: PaymentMethod | string;
+      fulfillmentType?: FulfillmentType | string;
       shippingAddress?: string;
+      deliveryAddress?: string;
       customerPhone?: string;
       notes?: string;
     };
@@ -68,7 +75,9 @@ router.post('/', requireAuth, async (req: AuthRequest, res: Response): Promise<v
         ? FulfillmentType.PICKUP
         : FulfillmentType.DELIVERY;
 
-    if (chosenFulfillment === FulfillmentType.DELIVERY && !shippingAddress?.trim()) {
+    const resolvedAddress = (shippingAddress || deliveryAddress || '').trim();
+
+    if (chosenFulfillment === FulfillmentType.DELIVERY && !resolvedAddress) {
       res.status(400).json({
         success: false,
         message: 'Shipping address is required for delivery orders.',
@@ -76,8 +85,13 @@ router.post('/', requireAuth, async (req: AuthRequest, res: Response): Promise<v
       return;
     }
 
+    const normalizedPaymentStr = String(paymentMethod || '').toUpperCase();
     const chosenPayment: PaymentMethod =
-      paymentMethod === PaymentMethod.ONLINE ? PaymentMethod.ONLINE : PaymentMethod.COD;
+      chosenFulfillment === FulfillmentType.PICKUP
+        ? PaymentMethod.COD
+        : normalizedPaymentStr === 'ONLINE' || normalizedPaymentStr === 'UPI'
+          ? PaymentMethod.ONLINE
+          : PaymentMethod.COD;
 
     // Normalize and merge duplicate productIds in cart
     const quantityByProduct = new Map<string, number>();
@@ -96,54 +110,68 @@ router.post('/', requireAuth, async (req: AuthRequest, res: Response): Promise<v
 
     const productIds = Array.from(quantityByProduct.keys());
 
-    const createdOrder = await prisma.$transaction(async (tx) => {
-      const products = await tx.product.findMany({
-        where: {
-          id: { in: productIds },
-          isAvailable: true,
-          shop: { isActive: true },
-        },
-        select: {
-          id: true,
-          name: true,
-          price: true,
-          stock: true,
-          shopId: true,
-        },
+    // Fetch & validate products BEFORE starting the transaction to minimize Neon latency
+    const products = await prisma.product.findMany({
+      where: {
+        id: { in: productIds },
+        isAvailable: true,
+        shop: { isActive: true },
+      },
+      select: {
+        id: true,
+        name: true,
+        price: true,
+        stock: true,
+        shopId: true,
+      },
+    });
+
+    if (products.length !== productIds.length) {
+      res.status(400).json({
+        success: false,
+        message: 'One or more products are unavailable.',
       });
+      return;
+    }
 
-      if (products.length !== productIds.length) {
-        throw new Error('One or more products are unavailable.');
+    let totalAmount = 0;
+    const orderItemsData: Array<{
+      productId: string;
+      shopId: string;
+      quantity: number;
+      unitPrice: number;
+    }> = [];
+
+    for (const product of products) {
+      const requestedQty = quantityByProduct.get(product.id) ?? 0;
+
+      if (product.stock < requestedQty) {
+        res.status(400).json({
+          success: false,
+          message: `Insufficient stock for "${product.name}". Available: ${product.stock}`,
+        });
+        return;
       }
 
-      let totalAmount = 0;
-      const orderItemsData: Array<{
-        productId: string;
-        shopId: string;
-        quantity: number;
-        unitPrice: number;
-      }> = [];
+      totalAmount += product.price * requestedQty;
+      orderItemsData.push({
+        productId: product.id,
+        shopId: product.shopId,
+        quantity: requestedQty,
+        unitPrice: product.price,
+      });
+    }
 
-      for (const product of products) {
-        const requestedQty = quantityByProduct.get(product.id) ?? 0;
-
-        if (product.stock < requestedQty) {
-          throw new Error(`Insufficient stock for "${product.name}". Available: ${product.stock}`);
-        }
-
-        await tx.product.update({
-          where: { id: product.id },
-          data: { stock: { decrement: requestedQty } },
-        });
-
-        totalAmount += product.price * requestedQty;
-        orderItemsData.push({
-          productId: product.id,
-          shopId: product.shopId,
-          quantity: requestedQty,
-          unitPrice: product.price,
-        });
-      }
+    // Fast parallel stock decrement + order creation inside extended-timeout transaction
+    const createdOrder = await prisma.$transaction(async (tx) => {
+      await Promise.all(
+        orderItemsData.map((entry) =>
+          tx.product.update({
+            where: { id: entry.productId },
+            data: { stock: { decrement: entry.quantity } },
+          })
+        )
+      );
 
       return tx.order.create({
         data: {
@@ -151,10 +179,10 @@ router.post('/', requireAuth, async (req: AuthRequest, res: Response): Promise<v
           customerId: req.user!.userId,
           totalAmount: Math.round(totalAmount * 100) / 100,
           paymentMethod: chosenPayment,
-          paymentStatus:
-            chosenPayment === PaymentMethod.ONLINE ? PaymentStatus.PENDING : PaymentStatus.PENDING,
+          paymentStatus: PaymentStatus.PENDING,
           fulfillmentType: chosenFulfillment,
-          shippingAddress: shippingAddress?.trim() || null,
+          shippingAddress:
+            chosenFulfillment === FulfillmentType.DELIVERY ? resolvedAddress : null,
           customerPhone: customerPhone.trim(),
           notes: notes?.trim() || null,
           items: {
@@ -168,13 +196,23 @@ router.post('/', requireAuth, async (req: AuthRequest, res: Response): Promise<v
                 select: { id: true, name: true, unit: true, imageUrl: true },
               },
               shop: {
-                select: { id: true, name: true, slug: true, phone: true, whatsapp: true },
+                select: {
+                  id: true,
+                  name: true,
+                  slug: true,
+                  phone: true,
+                  whatsapp: true,
+                  address: true,
+                  city: true,
+                  latitude: true,
+                  longitude: true,
+                },
               },
             },
           },
         },
       });
-    });
+    }, TX_OPTIONS);
 
     res.status(201).json({
       success: true,
@@ -209,7 +247,17 @@ router.get('/my-orders', requireAuth, async (req: AuthRequest, res: Response): P
               select: { id: true, name: true, unit: true, imageUrl: true },
             },
             shop: {
-              select: { id: true, name: true, slug: true, phone: true, whatsapp: true, address: true },
+              select: {
+                id: true,
+                name: true,
+                slug: true,
+                phone: true,
+                whatsapp: true,
+                address: true,
+                city: true,
+                latitude: true,
+                longitude: true,
+              },
             },
           },
         },
@@ -230,64 +278,73 @@ router.get('/my-orders', requireAuth, async (req: AuthRequest, res: Response): P
   }
 });
 
-// GET /api/v1/orders/seller-orders (Supplier Incoming Order Items)
+// Shared handler for GET /api/v1/orders/seller-orders and GET /api/v1/orders/seller
+const getSellerOrdersHandler = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const shop = await prisma.shop.findUnique({
+      where: { ownerId: req.user!.userId },
+      select: { id: true },
+    });
+
+    if (!shop) {
+      res.status(200).json({
+        success: true,
+        data: { orderItems: [], items: [] },
+      });
+      return;
+    }
+
+    const orderItems = await prisma.orderItem.findMany({
+      where: { shopId: shop.id },
+      include: {
+        product: {
+          select: { id: true, name: true, unit: true, imageUrl: true },
+        },
+        order: {
+          select: {
+            id: true,
+            orderNumber: true,
+            paymentMethod: true,
+            paymentStatus: true,
+            fulfillmentType: true,
+            shippingAddress: true,
+            customerPhone: true,
+            notes: true,
+            createdAt: true,
+            customer: {
+              select: { id: true, name: true, email: true },
+            },
+          },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    res.status(200).json({
+      success: true,
+      data: { orderItems, items: orderItems },
+    });
+  } catch (error) {
+    console.error('Fetch seller-orders error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to load shop orders.',
+    });
+  }
+};
+
 router.get(
   '/seller-orders',
   requireAuth,
   requireRole(UserRole.SUPPLIER, UserRole.ADMIN),
-  async (req: AuthRequest, res: Response): Promise<void> => {
-    try {
-      const shop = await prisma.shop.findUnique({
-        where: { ownerId: req.user!.userId },
-        select: { id: true },
-      });
+  getSellerOrdersHandler
+);
 
-      if (!shop) {
-        res.status(200).json({
-          success: true,
-          data: { orderItems: [] },
-        });
-        return;
-      }
-
-      const orderItems = await prisma.orderItem.findMany({
-        where: { shopId: shop.id },
-        include: {
-          product: {
-            select: { id: true, name: true, unit: true, imageUrl: true },
-          },
-          order: {
-            select: {
-              id: true,
-              orderNumber: true,
-              paymentMethod: true,
-              paymentStatus: true,
-              fulfillmentType: true,
-              shippingAddress: true,
-              customerPhone: true,
-              notes: true,
-              createdAt: true,
-              customer: {
-                select: { id: true, name: true, email: true },
-              },
-            },
-          },
-        },
-        orderBy: { createdAt: 'desc' },
-      });
-
-      res.status(200).json({
-        success: true,
-        data: { orderItems },
-      });
-    } catch (error) {
-      console.error('Fetch seller-orders error:', error);
-      res.status(500).json({
-        success: false,
-        message: 'Failed to load shop orders.',
-      });
-    }
-  }
+router.get(
+  '/seller',
+  requireAuth,
+  requireRole(UserRole.SUPPLIER, UserRole.ADMIN),
+  getSellerOrdersHandler
 );
 
 // PATCH /api/v1/orders/items/:itemId/status (Supplier / Admin Fulfillment Update)
@@ -332,7 +389,6 @@ router.patch(
       }
 
       const updatedItem = await prisma.$transaction(async (tx) => {
-        // Restore stock if cancelling an active item
         if (
           status === OrderItemStatus.CANCELLED &&
           existing.status !== OrderItemStatus.CANCELLED
@@ -350,7 +406,7 @@ router.patch(
             product: { select: { id: true, name: true } },
           },
         });
-      });
+      }, TX_OPTIONS);
 
       res.status(200).json({
         success: true,
@@ -407,12 +463,15 @@ router.get(
         }),
       ]);
 
+      const verifiedShopsCount = Math.max(0, totalShops - pendingShopsCount);
+
       res.status(200).json({
         success: true,
         data: {
           stats: {
             totalUsers,
             totalShops,
+            verifiedShopsCount,
             pendingShopsCount,
             totalProducts,
             totalOrders,
