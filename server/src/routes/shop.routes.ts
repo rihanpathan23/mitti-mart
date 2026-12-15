@@ -196,6 +196,140 @@ router.get(
   }
 );
 
+// Shared Create/Update handler for Seller Shop Profile
+const upsertMyShopHandler = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const existing = await prisma.shop.findUnique({
+      where: { ownerId: req.user!.userId },
+      select: { id: true },
+    });
+
+    const {
+      name,
+      description,
+      phone,
+      whatsapp,
+      address,
+      city,
+      pincode,
+      latitude,
+      longitude,
+      imageUrl,
+      supportsPickup,
+      supportsDelivery,
+      deliveryRadiusKm,
+    } = req.body as {
+      name?: string;
+      description?: string;
+      phone?: string;
+      whatsapp?: string;
+      address?: string;
+      city?: string;
+      pincode?: string;
+      latitude?: number;
+      longitude?: number;
+      imageUrl?: string;
+      supportsPickup?: boolean;
+      supportsDelivery?: boolean;
+      deliveryRadiusKm?: number;
+    };
+
+    const lat = latitude !== undefined ? parseCoordinate(latitude) : null;
+    const lng = longitude !== undefined ? parseCoordinate(longitude) : null;
+
+    if (!existing) {
+      if (!name?.trim() || !phone?.trim() || !address?.trim()) {
+        res.status(400).json({
+          success: false,
+          message: 'Shop name, phone, and address are required.',
+        });
+        return;
+      }
+
+      const shop = await prisma.shop.create({
+        data: {
+          ownerId: req.user!.userId,
+          name: name.trim(),
+          slug: makeSlug(name),
+          description: description?.trim() || null,
+          phone: phone.trim(),
+          whatsapp: whatsapp?.trim() || null,
+          address: address.trim(),
+          city: city?.trim() || 'India',
+          pincode: pincode?.trim() || null,
+          latitude: lat ?? 19.8833,
+          longitude: lng ?? 74.4833,
+          imageUrl: imageUrl?.trim() || null,
+          supportsPickup: supportsPickup ?? true,
+          supportsDelivery: supportsDelivery ?? true,
+          deliveryRadiusKm:
+            typeof deliveryRadiusKm === 'number' && deliveryRadiusKm > 0 ? deliveryRadiusKm : 10,
+        },
+      });
+
+      res.status(201).json({
+        success: true,
+        message: 'Shop profile saved successfully.',
+        data: { shop },
+      });
+      return;
+    }
+
+    const updatedShop = await prisma.shop.update({
+      where: { id: existing.id },
+      data: {
+        ...(name?.trim() ? { name: name.trim() } : {}),
+        ...(description !== undefined ? { description: description?.trim() || null } : {}),
+        ...(phone?.trim() ? { phone: phone.trim() } : {}),
+        ...(whatsapp !== undefined ? { whatsapp: whatsapp?.trim() || null } : {}),
+        ...(address?.trim() ? { address: address.trim() } : {}),
+        ...(city?.trim() ? { city: city.trim() } : {}),
+        ...(pincode !== undefined ? { pincode: pincode?.trim() || null } : {}),
+        ...(lat !== null ? { latitude: lat } : {}),
+        ...(lng !== null ? { longitude: lng } : {}),
+        ...(imageUrl !== undefined ? { imageUrl: imageUrl?.trim() || null } : {}),
+        ...(typeof supportsPickup === 'boolean' ? { supportsPickup } : {}),
+        ...(typeof supportsDelivery === 'boolean' ? { supportsDelivery } : {}),
+        ...(typeof deliveryRadiusKm === 'number' && deliveryRadiusKm > 0
+          ? { deliveryRadiusKm }
+          : {}),
+      },
+    });
+
+    res.status(200).json({
+      success: true,
+      message: 'Shop updated successfully.',
+      data: { shop: updatedShop },
+    });
+  } catch (error) {
+    console.error('Upsert my-shop error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to save shop profile.',
+    });
+  }
+};
+
+// POST / PATCH / PUT /api/v1/shops/my-shop
+router.post(
+  '/my-shop',
+  requireAuth,
+  requireRole(UserRole.SUPPLIER, UserRole.ADMIN),
+  upsertMyShopHandler
+);
+router.patch(
+  '/my-shop',
+  requireAuth,
+  requireRole(UserRole.SUPPLIER, UserRole.ADMIN),
+  upsertMyShopHandler
+);
+router.put(
+  '/my-shop',
+  requireAuth,
+  requireRole(UserRole.SUPPLIER, UserRole.ADMIN),
+  upsertMyShopHandler
+);
+
 // GET /api/v1/shops (Public Nearby Discovery with Haversine sorting)
 router.get('/', async (req: Request, res: Response): Promise<void> => {
   try {
@@ -205,10 +339,11 @@ router.get('/', async (req: Request, res: Response): Promise<void> => {
     const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
     const city = typeof req.query.city === 'string' ? req.query.city.trim() : '';
     const verifiedOnly = req.query.verifiedOnly === 'true';
+    const includeUnverified = req.query.includeUnverified === 'true';
 
     const shops = await prisma.shop.findMany({
       where: {
-        isActive: true,
+        ...(includeUnverified ? {} : { isActive: true }),
         ...(verifiedOnly ? { isVerified: true } : {}),
         ...(city ? { city: { contains: city, mode: 'insensitive' } } : {}),
         ...(search
@@ -274,185 +409,7 @@ router.post(
   '/',
   requireAuth,
   requireRole(UserRole.SUPPLIER, UserRole.ADMIN),
-  async (req: AuthRequest, res: Response): Promise<void> => {
-    try {
-      const existing = await prisma.shop.findUnique({
-        where: { ownerId: req.user!.userId },
-        select: { id: true },
-      });
-
-      if (existing) {
-        res.status(409).json({
-          success: false,
-          message: 'You already have a registered shop. Update it instead.',
-        });
-        return;
-      }
-
-      const {
-        name,
-        description,
-        phone,
-        whatsapp,
-        address,
-        city,
-        pincode,
-        latitude,
-        longitude,
-        imageUrl,
-        supportsPickup,
-        supportsDelivery,
-        deliveryRadiusKm,
-      } = req.body as {
-        name?: string;
-        description?: string;
-        phone?: string;
-        whatsapp?: string;
-        address?: string;
-        city?: string;
-        pincode?: string;
-        latitude?: number;
-        longitude?: number;
-        imageUrl?: string;
-        supportsPickup?: boolean;
-        supportsDelivery?: boolean;
-        deliveryRadiusKm?: number;
-      };
-
-      const lat = parseCoordinate(latitude);
-      const lng = parseCoordinate(longitude);
-
-      if (!name?.trim() || !phone?.trim() || !address?.trim() || lat === null || lng === null) {
-        res.status(400).json({
-          success: false,
-          message: 'Shop name, phone, address, latitude, and longitude are required.',
-        });
-        return;
-      }
-
-      const shop = await prisma.shop.create({
-        data: {
-          ownerId: req.user!.userId,
-          name: name.trim(),
-          slug: makeSlug(name),
-          description: description?.trim() || null,
-          phone: phone.trim(),
-          whatsapp: whatsapp?.trim() || null,
-          address: address.trim(),
-          city: city?.trim() || 'India',
-          pincode: pincode?.trim() || null,
-          latitude: lat,
-          longitude: lng,
-          imageUrl: imageUrl?.trim() || null,
-          supportsPickup: supportsPickup ?? true,
-          supportsDelivery: supportsDelivery ?? true,
-          deliveryRadiusKm:
-            typeof deliveryRadiusKm === 'number' && deliveryRadiusKm > 0 ? deliveryRadiusKm : 10,
-        },
-      });
-
-      res.status(201).json({
-        success: true,
-        message: 'Shop created successfully.',
-        data: { shop },
-      });
-    } catch (error) {
-      console.error('Create shop error:', error);
-      res.status(500).json({
-        success: false,
-        message: 'Failed to create shop.',
-      });
-    }
-  }
-);
-
-// PATCH /api/v1/shops/my-shop (Update Supplier's Shop)
-router.patch(
-  '/my-shop',
-  requireAuth,
-  requireRole(UserRole.SUPPLIER, UserRole.ADMIN),
-  async (req: AuthRequest, res: Response): Promise<void> => {
-    try {
-      const existing = await prisma.shop.findUnique({
-        where: { ownerId: req.user!.userId },
-        select: { id: true },
-      });
-
-      if (!existing) {
-        res.status(404).json({
-          success: false,
-          message: 'No shop found for your account.',
-        });
-        return;
-      }
-
-      const {
-        name,
-        description,
-        phone,
-        whatsapp,
-        address,
-        city,
-        pincode,
-        latitude,
-        longitude,
-        imageUrl,
-        supportsPickup,
-        supportsDelivery,
-        deliveryRadiusKm,
-      } = req.body as {
-        name?: string;
-        description?: string;
-        phone?: string;
-        whatsapp?: string;
-        address?: string;
-        city?: string;
-        pincode?: string;
-        latitude?: number;
-        longitude?: number;
-        imageUrl?: string;
-        supportsPickup?: boolean;
-        supportsDelivery?: boolean;
-        deliveryRadiusKm?: number;
-      };
-
-      const lat = latitude !== undefined ? parseCoordinate(latitude) : undefined;
-      const lng = longitude !== undefined ? parseCoordinate(longitude) : undefined;
-
-      const updatedShop = await prisma.shop.update({
-        where: { id: existing.id },
-        data: {
-          ...(name?.trim() ? { name: name.trim() } : {}),
-          ...(description !== undefined ? { description: description?.trim() || null } : {}),
-          ...(phone?.trim() ? { phone: phone.trim() } : {}),
-          ...(whatsapp !== undefined ? { whatsapp: whatsapp?.trim() || null } : {}),
-          ...(address?.trim() ? { address: address.trim() } : {}),
-          ...(city?.trim() ? { city: city.trim() } : {}),
-          ...(pincode !== undefined ? { pincode: pincode?.trim() || null } : {}),
-          ...(lat !== undefined && lat !== null ? { latitude: lat } : {}),
-          ...(lng !== undefined && lng !== null ? { longitude: lng } : {}),
-          ...(imageUrl !== undefined ? { imageUrl: imageUrl?.trim() || null } : {}),
-          ...(typeof supportsPickup === 'boolean' ? { supportsPickup } : {}),
-          ...(typeof supportsDelivery === 'boolean' ? { supportsDelivery } : {}),
-          ...(typeof deliveryRadiusKm === 'number' && deliveryRadiusKm > 0
-            ? { deliveryRadiusKm }
-            : {}),
-        },
-      });
-
-      res.status(200).json({
-        success: true,
-        message: 'Shop updated successfully.',
-        data: { shop: updatedShop },
-      });
-    } catch (error) {
-      console.error('Update shop error:', error);
-      res.status(500).json({
-        success: false,
-        message: 'Failed to update shop.',
-      });
-    }
-  }
+  upsertMyShopHandler
 );
 
 // GET /api/v1/shops/:slugOrId (Public Shop Details + Products)
