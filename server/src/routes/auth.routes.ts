@@ -7,6 +7,8 @@ import { AuthPayload, AuthRequest, requireAuth } from '../middleware/auth.middle
 
 const router = Router();
 
+const SUPPORTED_LANGS = new Set(['en', 'hi', 'mr', 'gu', 'ta', 'te']);
+
 const getJwtSecret = (): string => {
   return process.env.JWT_SECRET || 'mitti_mart_dev_secret_change_in_prod';
 };
@@ -41,6 +43,34 @@ const safeUserSelect = {
     },
   },
 };
+
+/**
+ * Automatically promotes an ADMIN user to Main Admin if no Main Admin exists yet in the DB.
+ * Eliminates any need to open Prisma Studio manually on local or production deployments.
+ */
+async function ensureMainAdminBootstrap(userId: string, role: UserRole, isMainAdmin: boolean): Promise<boolean> {
+  if (role !== UserRole.ADMIN) return false;
+  if (isMainAdmin) return true;
+
+  const existingMainAdmin = await prisma.user.findFirst({
+    where: { isMainAdmin: true },
+    select: { id: true },
+  });
+
+  if (existingMainAdmin) {
+    return false;
+  }
+
+  await prisma.user.update({
+    where: { id: userId },
+    data: {
+      isMainAdmin: true,
+      adminRequestStatus: AdminRequestStatus.APPROVED,
+    },
+  });
+
+  return true;
+}
 
 // POST /api/v1/auth/register
 router.post('/register', async (req: Request, res: Response): Promise<void> => {
@@ -102,6 +132,7 @@ router.post('/register', async (req: Request, res: Response): Promise<void> => {
       role === UserRole.SUPPLIER ? UserRole.SUPPLIER : UserRole.CUSTOMER;
 
     const passwordHash = await bcrypt.hash(password, 10);
+    const validLang = preferredLang && SUPPORTED_LANGS.has(preferredLang) ? preferredLang : 'en';
 
     const user = await prisma.user.create({
       data: {
@@ -110,7 +141,7 @@ router.post('/register', async (req: Request, res: Response): Promise<void> => {
         phone: phone?.trim() || null,
         passwordHash,
         role: assignedRole,
-        preferredLang: preferredLang === 'hi' ? 'hi' : 'en',
+        preferredLang: validLang,
         address: address?.trim() || null,
         latitude: typeof latitude === 'number' ? latitude : null,
         longitude: typeof longitude === 'number' ? longitude : null,
@@ -194,6 +225,12 @@ router.post('/login', async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
+    const becameMainAdmin = await ensureMainAdminBootstrap(
+      userRecord.id,
+      userRecord.role,
+      userRecord.isMainAdmin
+    );
+
     const token = signToken({
       userId: userRecord.id,
       email: userRecord.email,
@@ -201,6 +238,10 @@ router.post('/login', async (req: Request, res: Response): Promise<void> => {
     });
 
     const { passwordHash: _ignored, ...safeUser } = userRecord;
+    if (becameMainAdmin) {
+      safeUser.isMainAdmin = true;
+      safeUser.adminRequestStatus = AdminRequestStatus.APPROVED;
+    }
 
     res.status(200).json({
       success: true,
@@ -314,7 +355,17 @@ router.get('/admin-requests', requireAuth, async (req: AuthRequest, res: Respons
       select: { id: true, role: true, isMainAdmin: true },
     });
 
-    if (!actor || actor.role !== UserRole.ADMIN || !actor.isMainAdmin) {
+    if (!actor || actor.role !== UserRole.ADMIN) {
+      res.status(403).json({
+        success: false,
+        message: 'Only Admins can access admin management.',
+      });
+      return;
+    }
+
+    const isMain = await ensureMainAdminBootstrap(actor.id, actor.role, actor.isMainAdmin);
+
+    if (!isMain) {
       res.status(403).json({
         success: false,
         message: 'Only Main Admin can view or manage admin requests.',
@@ -348,6 +399,85 @@ router.get('/admin-requests', requireAuth, async (req: AuthRequest, res: Respons
   }
 });
 
+// POST /api/v1/auth/admin-grant (Main Admin directly promotes an existing user by email from website)
+router.post('/admin-grant', requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const actor = await prisma.user.findUnique({
+      where: { id: req.user!.userId },
+      select: { id: true, role: true, isMainAdmin: true },
+    });
+
+    if (!actor || actor.role !== UserRole.ADMIN) {
+      res.status(403).json({
+        success: false,
+        message: 'Only Main Admin can grant admin access.',
+      });
+      return;
+    }
+
+    const isMain = await ensureMainAdminBootstrap(actor.id, actor.role, actor.isMainAdmin);
+    if (!isMain) {
+      res.status(403).json({
+        success: false,
+        message: 'Only Main Admin can grant admin access.',
+      });
+      return;
+    }
+
+    const { email } = req.body as { email?: string };
+    const normalizedEmail = email?.trim().toLowerCase();
+
+    if (!normalizedEmail) {
+      res.status(400).json({
+        success: false,
+        message: 'Please enter the registered user email address.',
+      });
+      return;
+    }
+
+    const target = await prisma.user.findUnique({
+      where: { email: normalizedEmail },
+    });
+
+    if (!target) {
+      res.status(404).json({
+        success: false,
+        message: 'No registered user found with this email. Ask them to register or request access first.',
+      });
+      return;
+    }
+
+    if (target.role === UserRole.ADMIN) {
+      res.status(409).json({
+        success: false,
+        message: `${target.name} is already an Admin.`,
+      });
+      return;
+    }
+
+    const updated = await prisma.user.update({
+      where: { id: target.id },
+      data: {
+        role: UserRole.ADMIN,
+        adminRequestStatus: AdminRequestStatus.APPROVED,
+      },
+      select: safeUserSelect,
+    });
+
+    res.status(200).json({
+      success: true,
+      message: `${updated.name} has been granted Admin access.`,
+      data: { user: updated },
+    });
+  } catch (error) {
+    console.error('Grant admin error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to grant admin access.',
+    });
+  }
+});
+
 // PATCH /api/v1/auth/admin-requests/:userId
 router.patch(
   '/admin-requests/:userId',
@@ -359,7 +489,16 @@ router.patch(
         select: { id: true, role: true, isMainAdmin: true },
       });
 
-      if (!actor || actor.role !== UserRole.ADMIN || !actor.isMainAdmin) {
+      if (!actor || actor.role !== UserRole.ADMIN) {
+        res.status(403).json({
+          success: false,
+          message: 'Only Main Admin can approve, reject, or revoke admin access.',
+        });
+        return;
+      }
+
+      const isMain = await ensureMainAdminBootstrap(actor.id, actor.role, actor.isMainAdmin);
+      if (!isMain) {
         res.status(403).json({
           success: false,
           message: 'Only Main Admin can approve, reject, or revoke admin access.',
@@ -478,6 +617,17 @@ router.get('/me', requireAuth, async (req: AuthRequest, res: Response): Promise<
       return;
     }
 
+    const becameMainAdmin = await ensureMainAdminBootstrap(
+      user.id,
+      user.role,
+      user.isMainAdmin
+    );
+
+    if (becameMainAdmin) {
+      user.isMainAdmin = true;
+      user.adminRequestStatus = AdminRequestStatus.APPROVED;
+    }
+
     res.status(200).json({
       success: true,
       data: { user },
@@ -508,7 +658,7 @@ router.patch('/profile', requireAuth, async (req: AuthRequest, res: Response): P
       data: {
         ...(name?.trim() ? { name: name.trim() } : {}),
         ...(phone !== undefined ? { phone: phone?.trim() || null } : {}),
-        ...(preferredLang === 'en' || preferredLang === 'hi' ? { preferredLang } : {}),
+        ...(preferredLang && SUPPORTED_LANGS.has(preferredLang) ? { preferredLang } : {}),
         ...(address !== undefined ? { address: address?.trim() || null } : {}),
         ...(latitude !== undefined ? { latitude } : {}),
         ...(longitude !== undefined ? { longitude } : {}),
