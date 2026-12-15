@@ -1,142 +1,310 @@
-import { FormEvent, useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
-  AlertTriangle,
-  ArrowLeft,
+  ArrowRight,
   CheckCircle2,
-  CreditCard,
+  ExternalLink,
+  Lock,
   MapPin,
   Minus,
-  Package,
+  Navigation,
   Phone,
   Plus,
+  ShieldCheck,
   ShoppingBag,
   Store,
   Trash2,
   Truck,
   X,
 } from 'lucide-react';
-import { api, FulfillmentType, Order, PaymentMethod } from '../lib/api';
+import { api } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
 
+type FulfillmentType = 'DELIVERY' | 'PICKUP';
+type PaymentMethod = 'COD' | 'UPI';
+
+interface CartShopInfo {
+  id?: string;
+  name?: string;
+  slug?: string;
+  city?: string;
+  address?: string;
+  phone?: string;
+  latitude?: number;
+  longitude?: number;
+}
+
+interface NormalizedCartItem {
+  productId: string;
+  name: string;
+  price: number;
+  unit: string;
+  quantity: number;
+  imageUrl: string | null;
+  shop: CartShopInfo | null;
+}
+
+interface CartContextLike {
+  items?: unknown[];
+  updateQuantity?: (productId: string, quantity: number) => void;
+  updateQty?: (productId: string, quantity: number) => void;
+  removeItem?: (productId: string) => void;
+  removeFromCart?: (productId: string) => void;
+  clearCart?: () => void;
+}
+
+function normalizeCartItem(raw: unknown): NormalizedCartItem | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const record = raw as Record<string, unknown>;
+  const nested =
+    record.product && typeof record.product === 'object'
+      ? (record.product as Record<string, unknown>)
+      : record;
+
+  const productId = String(nested.id ?? record.productId ?? record.id ?? '');
+  if (!productId) return null;
+
+  const imgs = Array.isArray(nested.images) ? nested.images : [];
+  const firstImg =
+    typeof imgs[0] === 'string' && imgs[0]
+      ? imgs[0]
+      : typeof nested.imageUrl === 'string'
+        ? nested.imageUrl
+        : typeof record.imageUrl === 'string'
+          ? record.imageUrl
+          : null;
+
+  const shopObj =
+    nested.shop && typeof nested.shop === 'object'
+      ? (nested.shop as CartShopInfo)
+      : record.shop && typeof record.shop === 'object'
+        ? (record.shop as CartShopInfo)
+        : null;
+
+  return {
+    productId,
+    name: String(nested.name ?? record.name ?? 'Artisan Product'),
+    price: Number(nested.price ?? record.price ?? 0),
+    unit: String(nested.unit ?? record.unit ?? 'piece'),
+    quantity: Math.max(1, Number(record.quantity ?? 1)),
+    imageUrl: firstImg,
+    shop: shopObj,
+  };
+}
+
+function buildGoogleMapsUrl(shop: CartShopInfo): string {
+  if (
+    typeof shop.latitude === 'number' &&
+    typeof shop.longitude === 'number' &&
+    !Number.isNaN(shop.latitude) &&
+    !Number.isNaN(shop.longitude)
+  ) {
+    return `https://www.google.com/maps/search/?api=1&query=${shop.latitude},${shop.longitude}`;
+  }
+  const text = [shop.name, shop.address, shop.city, 'India'].filter(Boolean).join(', ');
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(text || 'India')}`;
+}
+
 export default function CartPage() {
-  const { user, isAuthenticated } = useAuth();
-  const { groupedByShop, totalAmount, totalItems, updateQuantity, removeFromCart, clearCart } =
-    useCart();
-  const navigate = useNavigate();
+  const { user, isAuthenticated, loading: authLoading } = useAuth();
+  const cartApi = useCart() as unknown as CartContextLike;
+
+  const items = useMemo<NormalizedCartItem[]>(() => {
+    const rawList = Array.isArray(cartApi.items) ? cartApi.items : [];
+    return rawList
+      .map(normalizeCartItem)
+      .filter((item): item is NormalizedCartItem => item !== null);
+  }, [cartApi.items]);
+
+  const subtotal = useMemo(
+    () => items.reduce((sum, item) => sum + item.price * item.quantity, 0),
+    [items]
+  );
+
+  // Deduplicated shops in cart for Store Pickup Google Maps directions
+  const pickupShops = useMemo<CartShopInfo[]>(() => {
+    const map = new Map<string, CartShopInfo>();
+    for (const item of items) {
+      if (item.shop) {
+        const key = item.shop.id || item.shop.slug || item.shop.name || item.productId;
+        if (!map.has(key)) {
+          map.set(key, item.shop);
+        }
+      }
+    }
+    return Array.from(map.values());
+  }, [items]);
 
   const [fulfillmentType, setFulfillmentType] = useState<FulfillmentType>('DELIVERY');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('COD');
-  const [upiId, setUpiId] = useState('');
-  const [customerPhone, setCustomerPhone] = useState('');
-  const [shippingAddress, setShippingAddress] = useState('');
+  const [customerPhone, setCustomerPhone] = useState(user?.phone || '');
+  const [deliveryAddress, setDeliveryAddress] = useState(user?.address || '');
   const [notes, setNotes] = useState('');
 
-  const [showOrderConfirmModal, setShowOrderConfirmModal] = useState(false);
+  const [showConfirmModal, setShowConfirmModal] = useState(false);
+  const [mapsModalShop, setMapsModalShop] = useState<CartShopInfo | null>(null);
+  const [resolvingMap, setResolvingMap] = useState(false);
+
   const [placingOrder, setPlacingOrder] = useState(false);
-  const [error, setError] = useState('');
-  const [placedOrder, setPlacedOrder] = useState<Order | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [placedOrder, setPlacedOrder] = useState<{
+    orderNumber?: string;
+    fulfillmentType: FulfillmentType;
+    shops: CartShopInfo[];
+  } | null>(null);
 
   useEffect(() => {
-    if (user) {
-      setCustomerPhone((prev) => prev || user.phone || '');
-      setShippingAddress((prev) => prev || user.address || '');
-    }
-  }, [user]);
+    if (user?.phone && !customerPhone) setCustomerPhone(user.phone);
+    if (user?.address && !deliveryAddress) setDeliveryAddress(user.address);
+  }, [user, customerPhone, deliveryAddress]);
 
-  const handleOpenConfirmModal = (e: FormEvent) => {
+  const handleQtyChange = (productId: string, nextQty: number) => {
+    if (nextQty <= 0) {
+      const rm = cartApi.removeItem || cartApi.removeFromCart;
+      rm?.(productId);
+      return;
+    }
+    const upd = cartApi.updateQuantity || cartApi.updateQty;
+    upd?.(productId, nextQty);
+  };
+
+  const handleRemove = (productId: string) => {
+    const rm = cartApi.removeItem || cartApi.removeFromCart;
+    rm?.(productId);
+  };
+
+  const handleSelectPickup = () => {
+    setFulfillmentType('PICKUP');
+    setError(null);
+    // Ask permission to show shop location on Google Maps right away
+    if (pickupShops.length > 0) {
+      setMapsModalShop(pickupShops[0]);
+    }
+  };
+
+  const handleAllowOpenGoogleMaps = async () => {
+    if (!mapsModalShop) return;
+    let targetShop = mapsModalShop;
+
+    // If coordinates aren't already attached to the cart item, fetch shop coordinates cleanly
+    if (
+      (targetShop.latitude === undefined || targetShop.longitude === undefined) &&
+      (targetShop.slug || targetShop.id)
+    ) {
+      setResolvingMap(true);
+      try {
+        const res = await api.get<{ shop: CartShopInfo }>(
+          `/shops/${targetShop.slug || targetShop.id}`
+        );
+        if (res.data.shop) {
+          targetShop = { ...targetShop, ...res.data.shop };
+        }
+      } catch {
+        // Fallback cleanly to address/city search query
+      } finally {
+        setResolvingMap(false);
+      }
+    }
+
+    const url = buildGoogleMapsUrl(targetShop);
+    setMapsModalShop(null);
+    window.open(url, '_blank', 'noopener,noreferrer');
+  };
+
+  const handleCheckoutSubmit = (e: FormEvent) => {
     e.preventDefault();
-    setError('');
-
-    if (!isAuthenticated) {
-      navigate('/login', { state: { from: '/cart' } });
-      return;
-    }
-
-    if (groupedByShop.length === 0) {
-      setError('Your cart is empty.');
-      return;
-    }
+    setError(null);
 
     if (!customerPhone.trim()) {
-      setError('Please enter a contact phone number.');
+      setError('Please enter your contact mobile number.');
       return;
     }
 
-    if (fulfillmentType === 'DELIVERY' && !shippingAddress.trim()) {
-      setError('Please enter a delivery address.');
+    if (fulfillmentType === 'DELIVERY' && !deliveryAddress.trim()) {
+      setError('Please enter your delivery address.');
       return;
     }
 
-    setShowOrderConfirmModal(true);
+    setShowConfirmModal(true);
   };
 
   const handleConfirmPlaceOrder = async () => {
-    setShowOrderConfirmModal(false);
     setPlacingOrder(true);
-    setError('');
+    setError(null);
+
+    const shopsSnapshot = [...pickupShops];
 
     try {
-      const payloadItems = groupedByShop.flatMap((group) =>
-        group.items.map((item) => ({
+      const res = await api.post<{ order?: { orderNumber?: string } }>('/orders', {
+        fulfillmentType,
+        // For Store Pickup, UI hides COD/Online payment; keep backend enum valid silently
+        paymentMethod: fulfillmentType === 'PICKUP' ? 'COD' : paymentMethod,
+        customerPhone: customerPhone.trim(),
+        deliveryAddress:
+          fulfillmentType === 'DELIVERY' ? deliveryAddress.trim() : 'Store Pickup by Customer',
+        notes: notes.trim() || undefined,
+        items: items.map((item) => ({
           productId: item.productId,
           quantity: item.quantity,
-        }))
-      );
-
-      const combinedNotes = [
-        paymentMethod === 'ONLINE' && upiId.trim() ? `UPI: ${upiId.trim()}` : '',
-        notes.trim(),
-      ]
-        .filter(Boolean)
-        .join(' | ');
-
-      const res = await api.post<{ order: Order }>('/orders', {
-        items: payloadItems,
-        fulfillmentType,
-        paymentMethod,
-        customerPhone: customerPhone.trim(),
-        shippingAddress: fulfillmentType === 'DELIVERY' ? shippingAddress.trim() : undefined,
-        notes: combinedNotes || undefined,
+        })),
       });
 
-      setPlacedOrder(res.data.order);
-      clearCart();
+      cartApi.clearCart?.();
+      setShowConfirmModal(false);
+      setPlacedOrder({
+        orderNumber: res.data.order?.orderNumber,
+        fulfillmentType,
+        shops: shopsSnapshot,
+      });
+
+      // For Store Pickup, prompt Google Maps permission after order confirmation if available
+      if (fulfillmentType === 'PICKUP' && shopsSnapshot.length > 0) {
+        setMapsModalShop(shopsSnapshot[0]);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to place order.');
+      setShowConfirmModal(false);
+      setError(err instanceof Error ? err.message : 'Failed to place order. Please try again.');
     } finally {
       setPlacingOrder(false);
     }
   };
 
-  if (placedOrder) {
+  if (authLoading) {
     return (
-      <div className="mx-auto max-w-2xl px-4 py-12 sm:px-6">
-        <div className="rounded-3xl border border-brand-200 bg-surface p-8 text-center shadow-md">
-          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-brand-50 text-brand-600">
-            <CheckCircle2 className="h-9 w-9" />
-          </div>
-          <h1 className="mt-4 text-2xl font-extrabold text-ink-900">Order Confirmed!</h1>
-          <p className="mt-1 text-sm text-ink-600">
-            Order Number: <span className="font-bold text-brand-700">{placedOrder.orderNumber}</span>
-          </p>
-          <p className="mt-2 text-lg font-extrabold text-ink-900">
-            Total Amount: ₹{placedOrder.totalAmount}
-          </p>
+      <div className="mx-auto max-w-5xl space-y-4 px-4 py-10 sm:px-6">
+        <div className="h-28 animate-pulse rounded-3xl bg-slate-200" />
+        <div className="h-64 animate-pulse rounded-3xl bg-slate-100" />
+      </div>
+    );
+  }
 
+  // Strict Login Gate for Cart & Ordering
+  if (!isAuthenticated) {
+    return (
+      <div className="mx-auto max-w-xl px-4 py-16 text-center sm:px-6">
+        <div className="rounded-3xl border border-slate-200 bg-surface p-8 shadow-sm">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-50 text-brand-700">
+            <Lock className="h-7 w-7" />
+          </div>
+          <h1 className="mt-4 text-xl font-extrabold text-ink-900">Sign In to Access Cart</h1>
+          <p className="mt-1.5 text-sm text-ink-600">
+            Please log in to add products to your cart, choose Store Pickup or Delivery, and place
+            orders.
+          </p>
           <div className="mt-6 flex flex-wrap justify-center gap-3">
             <Link
-              to="/orders"
-              className="inline-flex items-center gap-2 rounded-xl bg-brand-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-brand-700"
+              to="/login"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-5 py-2.5 text-sm font-extrabold text-white hover:bg-brand-700"
             >
-              View My Orders
+              Sign In Now
+              <ArrowRight className="h-4 w-4" />
             </Link>
             <Link
               to="/explore"
-              className="inline-flex items-center gap-2 rounded-xl border border-slate-200 px-5 py-2.5 text-sm font-semibold text-ink-900 hover:bg-slate-50"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-5 py-2.5 text-sm font-bold text-ink-900 hover:bg-slate-50"
             >
-              Continue Shopping
+              Continue Browsing
             </Link>
           </div>
         </div>
@@ -144,22 +312,152 @@ export default function CartPage() {
     );
   }
 
-  if (groupedByShop.length === 0) {
+  // Order Success State
+  if (placedOrder) {
     return (
-      <div className="mx-auto max-w-2xl px-4 py-16 text-center sm:px-6">
-        <div className="rounded-3xl border border-slate-200 bg-surface p-10 shadow-sm">
-          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-50 text-brand-600">
-            <ShoppingBag className="h-7 w-7" />
+      <div className="mx-auto max-w-xl px-4 py-14 text-center sm:px-6">
+        <div className="rounded-3xl border border-brand-200 bg-surface p-8 shadow-md">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-brand-50 text-brand-600">
+            <CheckCircle2 className="h-8 w-8" />
           </div>
+          <h1 className="mt-4 text-2xl font-extrabold text-ink-900">Order Confirmed!</h1>
+          {placedOrder.orderNumber && (
+            <p className="mt-1 text-xs font-extrabold uppercase tracking-wide text-brand-700">
+              Order #{placedOrder.orderNumber}
+            </p>
+          )}
+          <p className="mt-2 text-sm text-ink-600">
+            {placedOrder.fulfillmentType === 'PICKUP'
+              ? 'Your Store Pickup request has been sent to the artisan. Visit the shop using Google Maps directions below.'
+              : 'Your order has been shared with the local artisan for delivery.'}
+          </p>
+
+          {placedOrder.fulfillmentType === 'PICKUP' && placedOrder.shops.length > 0 && (
+            <div className="mt-5 space-y-2 rounded-2xl bg-slate-50 p-4 text-left">
+              <p className="text-xs font-extrabold uppercase tracking-wide text-ink-600">
+                Pickup Shop Location
+              </p>
+              {placedOrder.shops.map((s, idx) => (
+                <div
+                  key={`${s.id || s.name || idx}`}
+                  className="flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div>
+                    <p className="text-sm font-extrabold text-ink-900">{s.name || 'Local Shop'}</p>
+                    <p className="text-xs text-ink-600">
+                      {[s.address, s.city].filter(Boolean).join(', ')}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setMapsModalShop(s)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-brand-700"
+                  >
+                    <Navigation className="h-3.5 w-3.5" />
+                    Open in Google Maps
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="mt-6 flex flex-wrap justify-center gap-3">
+            <Link
+              to="/orders"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-5 py-2.5 text-sm font-extrabold text-white hover:bg-brand-700"
+            >
+              View My Orders
+              <ArrowRight className="h-4 w-4" />
+            </Link>
+            <Link
+              to="/explore"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-5 py-2.5 text-sm font-bold text-ink-900 hover:bg-slate-50"
+            >
+              Explore More
+            </Link>
+          </div>
+        </div>
+
+        {/* Google Maps Permission Modal */}
+        {mapsModalShop && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+            role="dialog"
+            aria-modal="true"
+          >
+            <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-surface p-6 text-left shadow-2xl">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-brand-50 text-brand-700">
+                    <Navigation className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-extrabold text-ink-900">Open Google Maps?</h3>
+                    <p className="text-xs text-ink-600">
+                      Allow permission to navigate to the pickup shop
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMapsModalShop(null)}
+                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-ink-900"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="mt-4 rounded-2xl bg-slate-50 p-3.5 text-xs text-ink-700">
+                <p className="font-extrabold text-ink-900">
+                  {mapsModalShop.name || 'Artisan Shop'}
+                </p>
+                <p className="mt-1">
+                  {[mapsModalShop.address, mapsModalShop.city].filter(Boolean).join(', ') ||
+                    'Verified MITTI MART Store'}
+                </p>
+              </div>
+
+              <div className="mt-5 flex justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setMapsModalShop(null)}
+                  className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-ink-600 hover:bg-slate-50"
+                >
+                  Not Now
+                </button>
+                <button
+                  type="button"
+                  disabled={resolvingMap}
+                  onClick={() => void handleAllowOpenGoogleMaps()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-brand-700 disabled:opacity-60"
+                >
+                  {resolvingMap ? 'Loading Location...' : 'Allow & Open Maps'}
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // Empty Cart State
+  if (items.length === 0) {
+    return (
+      <div className="mx-auto max-w-xl px-4 py-16 text-center sm:px-6">
+        <div className="rounded-3xl border border-dashed border-slate-200 bg-surface p-10">
+          <ShoppingBag className="mx-auto h-12 w-12 text-slate-400" />
           <h1 className="mt-4 text-xl font-extrabold text-ink-900">Your Cart is Empty</h1>
           <p className="mt-1 text-sm text-ink-600">
-            Browse local businesses to add handcrafted or neighborhood products.
+            Discover handcrafted goods, pottery, spices, and local products from Indian artisans.
           </p>
           <Link
             to="/explore"
-            className="mt-6 inline-flex items-center gap-2 rounded-xl bg-brand-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-brand-700"
+            className="mt-6 inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-5 py-2.5 text-sm font-extrabold text-white hover:bg-brand-700"
           >
-            Explore Products
+            Start Exploring
+            <ArrowRight className="h-4 w-4" />
           </Link>
         </div>
       </div>
@@ -168,336 +466,431 @@ export default function CartPage() {
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <Link
-            to="/explore"
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-600 hover:text-brand-700"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            Continue Shopping
-          </Link>
-          <h1 className="mt-1 text-2xl font-extrabold text-ink-900 sm:text-3xl">
-            Shopping Cart ({totalItems} {totalItems === 1 ? 'item' : 'items'})
-          </h1>
+          <h1 className="text-2xl font-extrabold text-ink-900 sm:text-3xl">Your Cart</h1>
+          <p className="text-xs text-ink-600">
+            {items.length} {items.length === 1 ? 'item' : 'items'} ready for checkout
+          </p>
         </div>
-
-        <button
-          type="button"
-          onClick={clearCart}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-600 hover:bg-red-100"
+        <Link
+          to="/explore"
+          className="text-xs font-bold text-brand-700 hover:underline"
         >
-          <Trash2 className="h-3.5 w-3.5" />
-          Clear Cart
-        </button>
+          + Add More Items
+        </Link>
       </div>
 
-      <div className="mt-6 grid gap-8 lg:grid-cols-3">
-        {/* Left 2 Columns: Shop-wise Cart Items */}
-        <div className="space-y-5 lg:col-span-2">
-          {groupedByShop.map((group) => (
-            <section
-              key={group.shopId}
-              className="overflow-hidden rounded-2xl border border-slate-200 bg-surface shadow-sm"
+      {error && (
+        <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-600">
+          {error}
+        </div>
+      )}
+
+      <div className="mt-6 grid gap-6 lg:grid-cols-3">
+        {/* Left: Cart Items List */}
+        <div className="space-y-3 lg:col-span-2">
+          {items.map((item) => (
+            <div
+              key={item.productId}
+              className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-surface p-4 shadow-sm sm:flex-row sm:items-center"
             >
-              <div className="flex items-center justify-between border-b border-slate-100 bg-brand-50/50 px-5 py-3.5">
-                <Link
-                  to={`/shop/${group.shopSlug}`}
-                  className="inline-flex items-center gap-2 text-sm font-bold text-ink-900 hover:text-brand-700"
-                >
-                  <Store className="h-4 w-4 text-brand-600" />
-                  {group.shopName}
-                </Link>
-                <span className="text-xs font-bold text-brand-700">
-                  Shop Subtotal: ₹{group.subtotal}
-                </span>
+              <div className="h-20 w-24 shrink-0 overflow-hidden rounded-xl bg-slate-100">
+                {item.imageUrl ? (
+                  <img
+                    src={item.imageUrl}
+                    alt={item.name}
+                    loading="lazy"
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center text-2xl">🛍️</div>
+                )}
               </div>
 
-              <div className="divide-y divide-slate-100">
-                {group.items.map((item) => (
-                  <div
-                    key={item.productId}
-                    className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between"
+              <div className="min-w-0 flex-1">
+                <h2 className="truncate text-sm font-extrabold text-ink-900">{item.name}</h2>
+                {item.shop?.name && (
+                  <p className="mt-0.5 flex items-center gap-1 text-xs text-ink-600">
+                    <Store className="h-3 w-3 text-brand-600" />
+                    {item.shop.name}
+                    {item.shop.city ? ` • ${item.shop.city}` : ''}
+                  </p>
+                )}
+                <p className="mt-1 text-sm font-extrabold text-brand-700">
+                  ₹{item.price}{' '}
+                  <span className="text-xs font-medium text-ink-600">/ {item.unit}</span>
+                </p>
+              </div>
+
+              <div className="flex items-center justify-between gap-4 sm:justify-end">
+                <div className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-50">
+                  <button
+                    type="button"
+                    onClick={() => handleQtyChange(item.productId, item.quantity - 1)}
+                    aria-label="Decrease quantity"
+                    className="px-2.5 py-1.5 text-ink-700 hover:text-brand-700"
                   >
-                    <div className="flex items-center gap-3.5">
-                      <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-slate-100 text-2xl">
-                        {item.imageUrl ? (
-                          <img
-                            src={item.imageUrl}
-                            alt={item.name}
-                            className="h-full w-full object-cover"
-                          />
-                        ) : (
-                          '🛍️'
-                        )}
-                      </div>
-                      <div>
-                        <h3 className="text-sm font-bold text-ink-900">{item.name}</h3>
-                        <p className="text-xs text-ink-600">
-                          ₹{item.price} / {item.unit} • {item.stock} in stock
-                        </p>
-                      </div>
-                    </div>
+                    <Minus className="h-3.5 w-3.5" />
+                  </button>
+                  <span className="min-w-[28px] text-center text-xs font-extrabold text-ink-900">
+                    {item.quantity}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleQtyChange(item.productId, item.quantity + 1)}
+                    aria-label="Increase quantity"
+                    className="px-2.5 py-1.5 text-ink-700 hover:text-brand-700"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                </div>
 
-                    <div className="flex items-center justify-between gap-4 sm:justify-end">
-                      <div className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-50">
-                        <button
-                          type="button"
-                          onClick={() => updateQuantity(item.productId, item.quantity - 1)}
-                          className="p-2 text-ink-900 hover:text-brand-600"
-                          aria-label="Decrease quantity"
-                        >
-                          <Minus className="h-3.5 w-3.5" />
-                        </button>
-                        <span className="min-w-8 text-center text-xs font-bold text-ink-900">
-                          {item.quantity}
-                        </span>
-                        <button
-                          type="button"
-                          disabled={item.quantity >= item.stock}
-                          onClick={() => updateQuantity(item.productId, item.quantity + 1)}
-                          className="p-2 text-ink-900 hover:text-brand-600 disabled:opacity-40"
-                          aria-label="Increase quantity"
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
+                <span className="min-w-[68px] text-right text-sm font-extrabold text-ink-900">
+                  ₹{item.price * item.quantity}
+                </span>
 
-                      <span className="min-w-16 text-right text-sm font-extrabold text-ink-900">
-                        ₹{item.price * item.quantity}
-                      </span>
-
-                      <button
-                        type="button"
-                        onClick={() => removeFromCart(item.productId)}
-                        className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
-                        aria-label="Remove item"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                <button
+                  type="button"
+                  onClick={() => handleRemove(item.productId)}
+                  aria-label={`Remove ${item.name}`}
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
               </div>
-            </section>
+            </div>
           ))}
         </div>
 
-        {/* Right Column: Payment & Checkout Panel */}
-        <aside className="h-fit rounded-2xl border border-slate-200 bg-surface p-6 shadow-sm">
-          <h2 className="text-lg font-extrabold text-ink-900">Payment &amp; Checkout</h2>
+        {/* Right: Checkout Form */}
+        <form
+          onSubmit={handleCheckoutSubmit}
+          className="h-fit rounded-3xl border border-slate-200 bg-surface p-6 shadow-sm"
+        >
+          <h2 className="text-lg font-extrabold text-ink-900">Checkout Details</h2>
 
-          {error && (
-            <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-600">
-              {error}
+          {/* Fulfillment Mode Toggle */}
+          <div className="mt-4">
+            <label className="mb-2 block text-xs font-semibold uppercase tracking-wide text-ink-600">
+              How would you like to receive your order?
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setFulfillmentType('DELIVERY')}
+                className={`flex flex-col items-center gap-1 rounded-2xl border p-3 text-xs font-extrabold transition ${
+                  fulfillmentType === 'DELIVERY'
+                    ? 'border-brand-600 bg-brand-50 text-brand-700 shadow-2xs'
+                    : 'border-slate-200 bg-white text-ink-600 hover:border-slate-300'
+                }`}
+              >
+                <Truck className="h-4 w-4" />
+                Home Delivery
+              </button>
+
+              <button
+                type="button"
+                onClick={handleSelectPickup}
+                className={`flex flex-col items-center gap-1 rounded-2xl border p-3 text-xs font-extrabold transition ${
+                  fulfillmentType === 'PICKUP'
+                    ? 'border-brand-600 bg-brand-50 text-brand-700 shadow-2xs'
+                    : 'border-slate-200 bg-white text-ink-600 hover:border-slate-300'
+                }`}
+              >
+                <Store className="h-4 w-4" />
+                Store Pickup
+              </button>
+            </div>
+          </div>
+
+          {/* Store Pickup Info + Direct Google Maps Location Card (NO COD / Payment Options) */}
+          {fulfillmentType === 'PICKUP' && (
+            <div className="mt-4 rounded-2xl border border-brand-200 bg-brand-50/60 p-4">
+              <div className="flex items-start gap-2">
+                <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-brand-700" />
+                <div className="text-xs text-brand-900">
+                  <p className="font-extrabold">Direct Store Pickup</p>
+                  <p className="mt-0.5 text-brand-800">
+                    Inspect and collect your order directly from the shop. No delivery fees or
+                    online checkout needed.
+                  </p>
+                </div>
+              </div>
+
+              {pickupShops.length > 0 && (
+                <div className="mt-3 space-y-2 border-t border-brand-200/70 pt-3">
+                  {pickupShops.map((shop, idx) => (
+                    <div
+                      key={`${shop.id || shop.name || idx}`}
+                      className="flex flex-col gap-2 rounded-xl bg-white p-3 shadow-2xs"
+                    >
+                      <div>
+                        <p className="text-xs font-extrabold text-ink-900">
+                          {shop.name || 'Local Shop'}
+                        </p>
+                        <p className="text-[11px] text-ink-600">
+                          {[shop.address, shop.city].filter(Boolean).join(', ') ||
+                            'Tap below to open exact shop location'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setMapsModalShop(shop)}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-brand-600 px-3 py-2 text-xs font-extrabold text-white transition hover:bg-brand-700"
+                      >
+                        <Navigation className="h-3.5 w-3.5" />
+                        Show Shop Location on Google Maps
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
-          <form onSubmit={handleOpenConfirmModal} className="mt-4 space-y-4">
-            {/* Fulfillment Mode */}
-            <div>
-              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-ink-600">
-                Fulfillment Type
-              </label>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setFulfillmentType('DELIVERY')}
-                  className={`flex items-center justify-center gap-1.5 rounded-xl border py-2.5 text-xs font-bold transition ${
-                    fulfillmentType === 'DELIVERY'
-                      ? 'border-brand-600 bg-brand-50 text-brand-700'
-                      : 'border-slate-200 text-ink-600'
-                  }`}
-                >
-                  <Truck className="h-3.5 w-3.5" />
-                  Delivery
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFulfillmentType('PICKUP')}
-                  className={`flex items-center justify-center gap-1.5 rounded-xl border py-2.5 text-xs font-bold transition ${
-                    fulfillmentType === 'PICKUP'
-                      ? 'border-brand-600 bg-brand-50 text-brand-700'
-                      : 'border-slate-200 text-ink-600'
-                  }`}
-                >
-                  <Package className="h-3.5 w-3.5" />
-                  Store Pickup
-                </button>
-              </div>
+          {/* Contact Phone */}
+          <div className="mt-4">
+            <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-ink-600">
+              Mobile Number
+            </label>
+            <div className="relative">
+              <Phone className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="tel"
+                required
+                value={customerPhone}
+                onChange={(e) => setCustomerPhone(e.target.value)}
+                placeholder="10-digit mobile number"
+                className="w-full rounded-xl border border-slate-200 py-2.5 pl-10 pr-4 text-sm text-ink-900 focus:border-brand-500 focus:outline-none"
+              />
             </div>
+          </div>
 
-            {/* Payment Method */}
-            <div>
-              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-ink-600">
-                Payment Option
-              </label>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPaymentMethod('COD')}
-                  className={`flex items-center justify-center gap-1.5 rounded-xl border py-2.5 text-xs font-bold transition ${
-                    paymentMethod === 'COD'
-                      ? 'border-brand-600 bg-brand-50 text-brand-700'
-                      : 'border-slate-200 text-ink-600'
-                  }`}
-                >
-                  <ShoppingBag className="h-3.5 w-3.5" />
-                  Cash on Order
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPaymentMethod('ONLINE')}
-                  className={`flex items-center justify-center gap-1.5 rounded-xl border py-2.5 text-xs font-bold transition ${
-                    paymentMethod === 'ONLINE'
-                      ? 'border-brand-600 bg-brand-50 text-brand-700'
-                      : 'border-slate-200 text-ink-600'
-                  }`}
-                >
-                  <CreditCard className="h-3.5 w-3.5" />
-                  UPI / Online
-                </button>
-              </div>
-
-              {paymentMethod === 'ONLINE' && (
-                <input
-                  type="text"
-                  value={upiId}
-                  onChange={(e) => setUpiId(e.target.value)}
-                  placeholder="Enter UPI ID (optional, e.g. name@upi)"
-                  className="mt-2 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs text-ink-900 focus:border-brand-500 focus:bg-white focus:outline-none"
-                />
-              )}
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-ink-600">
-                Phone Number
-              </label>
-              <div className="relative">
-                <Phone className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="tel"
-                  required
-                  value={customerPhone}
-                  onChange={(e) => setCustomerPhone(e.target.value)}
-                  placeholder="10-digit mobile number"
-                  className="w-full rounded-xl border border-slate-200 py-2.5 pl-9 pr-3 text-sm text-ink-900 focus:border-brand-500 focus:outline-none"
-                />
-              </div>
-            </div>
-
-            {fulfillmentType === 'DELIVERY' && (
-              <div>
+          {/* Delivery-Only Fields: Address & Payment Method */}
+          {fulfillmentType === 'DELIVERY' && (
+            <>
+              <div className="mt-4">
                 <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-ink-600">
                   Delivery Address
                 </label>
-                <div className="relative">
-                  <MapPin className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
-                  <textarea
-                    rows={2}
-                    required
-                    value={shippingAddress}
-                    onChange={(e) => setShippingAddress(e.target.value)}
-                    placeholder="House / Street / Landmark / City / Pincode"
-                    className="w-full rounded-xl border border-slate-200 py-2 pl-9 pr-3 text-sm text-ink-900 focus:border-brand-500 focus:outline-none"
-                  />
+                <textarea
+                  rows={3}
+                  required
+                  value={deliveryAddress}
+                  onChange={(e) => setDeliveryAddress(e.target.value)}
+                  placeholder="House no., street, landmark, city, pincode"
+                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-ink-900 focus:border-brand-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="mt-4">
+                <label className="mb-2 block text-xs font-semibold uppercase tracking-wide text-ink-600">
+                  Payment Method
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod('COD')}
+                    className={`rounded-xl border px-3 py-2 text-xs font-extrabold transition ${
+                      paymentMethod === 'COD'
+                        ? 'border-brand-600 bg-brand-50 text-brand-700'
+                        : 'border-slate-200 text-ink-600 hover:border-slate-300'
+                    }`}
+                  >
+                    Cash on Delivery
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod('UPI')}
+                    className={`rounded-xl border px-3 py-2 text-xs font-extrabold transition ${
+                      paymentMethod === 'UPI'
+                        ? 'border-brand-600 bg-brand-50 text-brand-700'
+                        : 'border-slate-200 text-ink-600 hover:border-slate-300'
+                    }`}
+                  >
+                    UPI / Pay Direct
+                  </button>
                 </div>
               </div>
-            )}
+            </>
+          )}
 
-            <div>
-              <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-ink-600">
-                Notes (Optional)
-              </label>
-              <input
-                type="text"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Any instructions for seller..."
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-ink-900 focus:border-brand-500 focus:outline-none"
-              />
+          {/* Optional Note */}
+          <div className="mt-4">
+            <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-ink-600">
+              Note for Artisan (Optional)
+            </label>
+            <input
+              type="text"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder={
+                fulfillmentType === 'PICKUP'
+                  ? 'e.g. I will visit around 5 PM'
+                  : 'e.g. Call before arriving'
+              }
+              className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm text-ink-900 focus:border-brand-500 focus:outline-none"
+            />
+          </div>
+
+          {/* Price Summary */}
+          <div className="mt-5 space-y-2 border-t border-slate-100 pt-4 text-sm">
+            <div className="flex justify-between text-ink-600">
+              <span>Items Subtotal</span>
+              <span className="font-bold text-ink-900">₹{subtotal}</span>
             </div>
-
-            <div className="space-y-2 border-t border-slate-100 pt-4 text-sm">
-              <div className="flex justify-between text-ink-600">
-                <span>Payment Mode</span>
-                <span className="font-bold text-ink-900">
-                  {paymentMethod === 'COD' ? 'Cash on Order' : 'UPI / Online'}
-                </span>
-              </div>
-              <div className="flex justify-between text-base font-extrabold text-ink-900">
-                <span>Total Payable</span>
-                <span className="text-brand-700">₹{totalAmount}</span>
-              </div>
+            <div className="flex justify-between text-ink-600">
+              <span>{fulfillmentType === 'PICKUP' ? 'Store Pickup' : 'Delivery'}</span>
+              <span className="font-bold text-brand-700">FREE</span>
             </div>
+            <div className="flex justify-between border-t border-slate-100 pt-2 text-base font-extrabold text-ink-900">
+              <span>Total</span>
+              <span>₹{subtotal}</span>
+            </div>
+          </div>
 
-            <button
-              type="submit"
-              disabled={placingOrder}
-              className="w-full rounded-xl bg-gold-500 py-3 text-sm font-extrabold text-ink-900 shadow-sm transition hover:bg-gold-600 hover:text-white disabled:opacity-60"
-            >
-              {placingOrder
-                ? 'Placing Order...'
-                : isAuthenticated
-                  ? `Place Order • ₹${totalAmount}`
-                  : 'Login to Place Order'}
-            </button>
-          </form>
-        </aside>
+          <button
+            type="submit"
+            disabled={placingOrder}
+            className="mt-5 w-full rounded-xl bg-gold-500 py-3 text-sm font-extrabold text-ink-900 shadow-sm transition hover:bg-gold-600 hover:text-white disabled:opacity-60"
+          >
+            {fulfillmentType === 'PICKUP'
+              ? 'Confirm Store Pickup Order'
+              : 'Proceed to Place Order'}
+          </button>
+        </form>
       </div>
 
-      {/* Order Confirmation Pop-Up Modal */}
-      {showOrderConfirmModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-surface p-6 shadow-xl">
-            <div className="flex items-start justify-between">
+      {/* Order Confirmation Modal */}
+      {showConfirmModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-surface p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gold-50 text-gold-600">
-                  <AlertTriangle className="h-5 w-5" />
+                <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-brand-50 text-brand-700">
+                  <ShieldCheck className="h-5 w-5" />
                 </div>
-                <h3 className="text-lg font-extrabold text-ink-900">Confirm Your Order?</h3>
+                <div>
+                  <h3 className="text-base font-extrabold text-ink-900">Confirm Your Order</h3>
+                  <p className="text-xs text-ink-600">Review details before confirming</p>
+                </div>
               </div>
               <button
                 type="button"
-                onClick={() => setShowOrderConfirmModal(false)}
+                onClick={() => setShowConfirmModal(false)}
                 className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-ink-900"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="mt-4 space-y-2 rounded-2xl bg-slate-50 p-4 text-xs text-ink-900">
-              <p>
-                <span className="font-bold">Total Items:</span> {totalItems} across{' '}
-                {groupedByShop.length} {groupedByShop.length === 1 ? 'shop' : 'shops'}
-              </p>
-              <p>
-                <span className="font-bold">Fulfillment:</span> {fulfillmentType}
-              </p>
-              <p>
-                <span className="font-bold">Payment Option:</span>{' '}
-                {paymentMethod === 'COD' ? 'Cash on Order' : 'UPI / Online'}
-              </p>
-              <p className="pt-1 text-sm font-extrabold text-brand-700">
-                Total Amount: ₹{totalAmount}
-              </p>
+            <div className="mt-4 space-y-2 rounded-2xl bg-slate-50 p-4 text-xs text-ink-700">
+              <div className="flex justify-between">
+                <span>Items:</span>
+                <span className="font-bold text-ink-900">{items.length}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Mode:</span>
+                <span className="font-bold text-brand-700">
+                  {fulfillmentType === 'PICKUP' ? 'Store Pickup' : 'Home Delivery'}
+                </span>
+              </div>
+              {fulfillmentType === 'DELIVERY' && (
+                <div className="flex justify-between">
+                  <span>Payment:</span>
+                  <span className="font-bold text-ink-900">
+                    {paymentMethod === 'COD' ? 'Cash on Delivery' : 'UPI / Direct'}
+                  </span>
+                </div>
+              )}
+              <div className="flex justify-between border-t border-slate-200 pt-2 text-sm font-extrabold text-ink-900">
+                <span>Total Amount:</span>
+                <span>₹{subtotal}</span>
+              </div>
             </div>
 
-            <div className="mt-6 flex justify-end gap-2.5">
+            <div className="mt-5 flex justify-end gap-2.5">
               <button
                 type="button"
-                onClick={() => setShowOrderConfirmModal(false)}
-                className="rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-bold text-ink-900 hover:bg-slate-50"
+                disabled={placingOrder}
+                onClick={() => setShowConfirmModal(false)}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-ink-600 hover:bg-slate-50"
               >
                 Cancel
               </button>
               <button
                 type="button"
+                disabled={placingOrder}
                 onClick={() => void handleConfirmPlaceOrder()}
-                className="rounded-xl bg-brand-600 px-5 py-2.5 text-xs font-extrabold text-white hover:bg-brand-700"
+                className="rounded-xl bg-brand-600 px-5 py-2 text-xs font-extrabold text-white hover:bg-brand-700 disabled:opacity-60"
               >
-                Confirm Order
+                {placingOrder ? 'Placing Order...' : 'Yes, Confirm Order'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Google Maps Permission Modal */}
+      {mapsModalShop && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-surface p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-brand-50 text-brand-700">
+                  <Navigation className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold text-ink-900">Open Google Maps?</h3>
+                  <p className="text-xs text-ink-600">
+                    Allow permission to view the pickup shop&apos;s exact location
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMapsModalShop(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-ink-900"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 rounded-2xl bg-slate-50 p-3.5 text-xs text-ink-700">
+              <p className="font-extrabold text-ink-900">
+                {mapsModalShop.name || 'Artisan Shop'}
+              </p>
+              <p className="mt-1">
+                {[mapsModalShop.address, mapsModalShop.city].filter(Boolean).join(', ') ||
+                  'Verified MITTI MART Store'}
+              </p>
+            </div>
+
+            <div className="mt-5 flex justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setMapsModalShop(null)}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-ink-600 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={resolvingMap}
+                onClick={() => void handleAllowOpenGoogleMaps()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-brand-700 disabled:opacity-60"
+              >
+                {resolvingMap ? 'Loading Location...' : 'Allow & Open Maps'}
+                <ExternalLink className="h-3.5 w-3.5" />
               </button>
             </div>
           </div>
