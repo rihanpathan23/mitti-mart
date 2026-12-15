@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
+  AlertTriangle,
   ArrowLeft,
   CheckCircle2,
   CreditCard,
@@ -13,6 +14,7 @@ import {
   Store,
   Trash2,
   Truck,
+  X,
 } from 'lucide-react';
 import { api, FulfillmentType, Order, PaymentMethod } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
@@ -26,10 +28,12 @@ export default function CartPage() {
 
   const [fulfillmentType, setFulfillmentType] = useState<FulfillmentType>('DELIVERY');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('COD');
+  const [upiId, setUpiId] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [shippingAddress, setShippingAddress] = useState('');
   const [notes, setNotes] = useState('');
 
+  const [showOrderConfirmModal, setShowOrderConfirmModal] = useState(false);
   const [placingOrder, setPlacingOrder] = useState(false);
   const [error, setError] = useState('');
   const [placedOrder, setPlacedOrder] = useState<Order | null>(null);
@@ -41,7 +45,7 @@ export default function CartPage() {
     }
   }, [user]);
 
-  const handleCheckout = async (e: FormEvent) => {
+  const handleOpenConfirmModal = (e: FormEvent) => {
     e.preventDefault();
     setError('');
 
@@ -65,7 +69,14 @@ export default function CartPage() {
       return;
     }
 
+    setShowOrderConfirmModal(true);
+  };
+
+  const handleConfirmPlaceOrder = async () => {
+    setShowOrderConfirmModal(false);
     setPlacingOrder(true);
+    setError('');
+
     try {
       const payloadItems = groupedByShop.flatMap((group) =>
         group.items.map((item) => ({
@@ -74,13 +85,20 @@ export default function CartPage() {
         }))
       );
 
+      const combinedNotes = [
+        paymentMethod === 'ONLINE' && upiId.trim() ? `UPI: ${upiId.trim()}` : '',
+        notes.trim(),
+      ]
+        .filter(Boolean)
+        .join(' | ');
+
       const res = await api.post<{ order: Order }>('/orders', {
         items: payloadItems,
         fulfillmentType,
         paymentMethod,
         customerPhone: customerPhone.trim(),
         shippingAddress: fulfillmentType === 'DELIVERY' ? shippingAddress.trim() : undefined,
-        notes: notes.trim() || undefined,
+        notes: combinedNotes || undefined,
       });
 
       setPlacedOrder(res.data.order);
@@ -135,13 +153,13 @@ export default function CartPage() {
           </div>
           <h1 className="mt-4 text-xl font-extrabold text-ink-900">Your Cart is Empty</h1>
           <p className="mt-1 text-sm text-ink-600">
-            Explore nearby artisans and local shops to add handcrafted products.
+            Browse local businesses to add handcrafted or neighborhood products.
           </p>
           <Link
             to="/explore"
             className="mt-6 inline-flex items-center gap-2 rounded-xl bg-brand-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-brand-700"
           >
-            Explore Nearby Shops
+            Explore Products
           </Link>
         </div>
       </div>
@@ -175,7 +193,7 @@ export default function CartPage() {
       </div>
 
       <div className="mt-6 grid gap-8 lg:grid-cols-3">
-        {/* Left 2 Columns: Shop-wise Grouped Items */}
+        {/* Left 2 Columns: Shop-wise Cart Items */}
         <div className="space-y-5 lg:col-span-2">
           {groupedByShop.map((group) => (
             <section
@@ -210,7 +228,7 @@ export default function CartPage() {
                             className="h-full w-full object-cover"
                           />
                         ) : (
-                          '🏺'
+                          '🛍️'
                         )}
                       </div>
                       <div>
@@ -265,9 +283,9 @@ export default function CartPage() {
           ))}
         </div>
 
-        {/* Right Column: Checkout Panel */}
+        {/* Right Column: Payment & Checkout Panel */}
         <aside className="h-fit rounded-2xl border border-slate-200 bg-surface p-6 shadow-sm">
-          <h2 className="text-lg font-extrabold text-ink-900">Order Checkout</h2>
+          <h2 className="text-lg font-extrabold text-ink-900">Payment &amp; Checkout</h2>
 
           {error && (
             <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-600">
@@ -275,7 +293,7 @@ export default function CartPage() {
             </div>
           )}
 
-          <form onSubmit={handleCheckout} className="mt-4 space-y-4">
+          <form onSubmit={handleOpenConfirmModal} className="mt-4 space-y-4">
             {/* Fulfillment Mode */}
             <div>
               <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-ink-600">
@@ -312,7 +330,7 @@ export default function CartPage() {
             {/* Payment Method */}
             <div>
               <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-ink-600">
-                Payment Method
+                Payment Option
               </label>
               <div className="grid grid-cols-2 gap-2">
                 <button
@@ -340,6 +358,16 @@ export default function CartPage() {
                   UPI / Online
                 </button>
               </div>
+
+              {paymentMethod === 'ONLINE' && (
+                <input
+                  type="text"
+                  value={upiId}
+                  onChange={(e) => setUpiId(e.target.value)}
+                  placeholder="Enter UPI ID (optional, e.g. name@upi)"
+                  className="mt-2 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs text-ink-900 focus:border-brand-500 focus:bg-white focus:outline-none"
+                />
+              )}
             </div>
 
             <div>
@@ -371,7 +399,7 @@ export default function CartPage() {
                     required
                     value={shippingAddress}
                     onChange={(e) => setShippingAddress(e.target.value)}
-                    placeholder="House / Street / Landmark / City"
+                    placeholder="House / Street / Landmark / City / Pincode"
                     className="w-full rounded-xl border border-slate-200 py-2 pl-9 pr-3 text-sm text-ink-900 focus:border-brand-500 focus:outline-none"
                   />
                 </div>
@@ -393,8 +421,10 @@ export default function CartPage() {
 
             <div className="space-y-2 border-t border-slate-100 pt-4 text-sm">
               <div className="flex justify-between text-ink-600">
-                <span>Shops</span>
-                <span className="font-semibold text-ink-900">{groupedByShop.length}</span>
+                <span>Payment Mode</span>
+                <span className="font-bold text-ink-900">
+                  {paymentMethod === 'COD' ? 'Cash on Order' : 'UPI / Online'}
+                </span>
               </div>
               <div className="flex justify-between text-base font-extrabold text-ink-900">
                 <span>Total Payable</span>
@@ -416,6 +446,63 @@ export default function CartPage() {
           </form>
         </aside>
       </div>
+
+      {/* Order Confirmation Pop-Up Modal */}
+      {showOrderConfirmModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-surface p-6 shadow-xl">
+            <div className="flex items-start justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gold-50 text-gold-600">
+                  <AlertTriangle className="h-5 w-5" />
+                </div>
+                <h3 className="text-lg font-extrabold text-ink-900">Confirm Your Order?</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowOrderConfirmModal(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-ink-900"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-2 rounded-2xl bg-slate-50 p-4 text-xs text-ink-900">
+              <p>
+                <span className="font-bold">Total Items:</span> {totalItems} across{' '}
+                {groupedByShop.length} {groupedByShop.length === 1 ? 'shop' : 'shops'}
+              </p>
+              <p>
+                <span className="font-bold">Fulfillment:</span> {fulfillmentType}
+              </p>
+              <p>
+                <span className="font-bold">Payment Option:</span>{' '}
+                {paymentMethod === 'COD' ? 'Cash on Order' : 'UPI / Online'}
+              </p>
+              <p className="pt-1 text-sm font-extrabold text-brand-700">
+                Total Amount: ₹{totalAmount}
+              </p>
+            </div>
+
+            <div className="mt-6 flex justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setShowOrderConfirmModal(false)}
+                className="rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-bold text-ink-900 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmPlaceOrder()}
+                className="rounded-xl bg-brand-600 px-5 py-2.5 text-xs font-extrabold text-white hover:bg-brand-700"
+              >
+                Confirm Order
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
