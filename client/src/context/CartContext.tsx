@@ -57,6 +57,7 @@ interface CartContextValue {
   updateQty: (productId: string, quantity: number) => void;
   removeItem: (productId: string) => void;
   removeFromCart: (productId: string) => void;
+  getItemQuantity: (productId: string) => number;
   clearCart: () => void;
 }
 
@@ -165,7 +166,6 @@ function writeUserCart(userId: string, items: CartItem[]): void {
   try {
     localStorage.setItem(getUserCartKey(userId), JSON.stringify(items));
   } catch {
-    // Fallback without base64 thumbnails if localStorage quota is tight
     try {
       const compact = items.map((item) => ({
         ...item,
@@ -190,7 +190,6 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const activeUserId = isAuthenticated && user?.id ? user.id : null;
   const [items, setItems] = useState<CartItem[]>([]);
 
-  // Clear legacy shared cart key once so old unauthenticated items never leak
   useEffect(() => {
     try {
       localStorage.removeItem(LEGACY_CART_KEY);
@@ -199,7 +198,6 @@ export function CartProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  // Load only the current logged-in user's cart; clear immediately on logout
   useEffect(() => {
     if (!activeUserId) {
       setItems([]);
@@ -277,6 +275,14 @@ export function CartProvider({ children }: { children: ReactNode }) {
     [persistItems]
   );
 
+  const getItemQuantity = useCallback(
+    (productId: string) => {
+      const found = items.find((item) => item.productId === productId);
+      return found ? found.quantity : 0;
+    },
+    [items]
+  );
+
   const clearCart = useCallback(() => {
     if (!activeUserId) {
       setItems([]);
@@ -313,9 +319,10 @@ export function CartProvider({ children }: { children: ReactNode }) {
       updateQty: updateQuantity,
       removeItem,
       removeFromCart: removeItem,
+      getItemQuantity,
       clearCart,
     }),
-    [items, itemCount, subtotal, addItem, updateQuantity, removeItem, clearCart]
+    [items, itemCount, subtotal, addItem, updateQuantity, removeItem, getItemQuantity, clearCart]
   );
 
   return <CartContext.Provider value={value}>{children}</CartContext.Provider>;
