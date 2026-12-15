@@ -13,6 +13,13 @@ enum UserRole {
   ADMIN
 }
 
+enum AdminRequestStatus {
+  NONE
+  PENDING
+  APPROVED
+  REJECTED
+}
+
 enum PaymentMethod {
   COD
   ONLINE
@@ -38,19 +45,22 @@ enum OrderItemStatus {
 }
 
 model User {
-  id            String   @id @default(cuid())
-  name          String
-  email         String   @unique
-  phone         String?
-  passwordHash  String
-  role          UserRole @default(CUSTOMER)
-  preferredLang String   @default("en")
-  address       String?
-  latitude      Float?
-  longitude     Float?
-  isActive      Boolean  @default(true)
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  id                 String             @id @default(cuid())
+  name               String
+  email              String             @unique
+  phone              String?
+  passwordHash       String
+  role               UserRole           @default(CUSTOMER)
+  isMainAdmin        Boolean            @default(false)
+  adminRequestStatus AdminRequestStatus @default(NONE)
+  adminRequestReason String?
+  preferredLang      String             @default("en")
+  address            String?
+  latitude           Float?
+  longitude          Float?
+  isActive           Boolean            @default(true)
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
 
   shop    Shop?
   orders  Order[]
@@ -76,7 +86,7 @@ model Shop {
   phone            String
   whatsapp         String?
   address          String
-  city             String   @default("Kopargaon")
+  city             String
   pincode          String?
   latitude         Float
   longitude        Float
