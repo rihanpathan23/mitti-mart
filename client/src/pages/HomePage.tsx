@@ -1,10 +1,11 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   ArrowRight,
   BadgeCheck,
   MapPin,
+  MessageCircle,
   Package,
   Phone,
   Search,
@@ -14,247 +15,351 @@ import {
   Truck,
 } from 'lucide-react';
 import { api, Category, Product, Shop } from '../lib/api';
-import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
 
-interface SellerDisplay {
+interface BusinessTabItem {
+  id: string;
+  label: string;
+  icon: string;
+  slug: string;
+  keywords: string[];
+}
+
+const DEFAULT_BUSINESS_TABS: BusinessTabItem[] = [
+  { id: 'all', label: 'All Businesses', icon: '🛍️', slug: '', keywords: [] },
+  {
+    id: 'handloom',
+    label: 'Handloom',
+    icon: '🧵',
+    slug: 'handloom-textiles',
+    keywords: ['handloom', 'loom', 'fabric', 'weave', 'saree', 'khadi', 'cloth'],
+  },
+  {
+    id: 'matka',
+    label: 'Matka & Pottery',
+    icon: '🏺',
+    slug: 'terracotta-pottery',
+    keywords: ['matka', 'pottery', 'clay', 'pot', 'terracotta', 'diya', 'mitti'],
+  },
+  {
+    id: 'jhadu',
+    label: 'Jhadu & Brooms',
+    icon: '🧹',
+    slug: 'brooms-household',
+    keywords: ['jhadu', 'broom', 'phool', 'coconut', 'brush', 'cleaning'],
+  },
+  {
+    id: 'organic',
+    label: 'Organic Food',
+    icon: '🌾',
+    slug: 'organic-farm-produce',
+    keywords: ['organic', 'grain', 'wheat', 'jaggery', 'gud', 'dal', 'rice', 'farm'],
+  },
+  {
+    id: 'bamboo',
+    label: 'Bamboo Craft',
+    icon: '🎋',
+    slug: 'bamboo-cane-craft',
+    keywords: ['bamboo', 'cane', 'tokri', 'basket', 'sup', 'winnow'],
+  },
+  {
+    id: 'spices',
+    label: 'Spices & Masala',
+    icon: '🌶️',
+    slug: 'spices-masala',
+    keywords: ['spice', 'masala', 'haldi', 'mirchi', 'turmeric', 'chilli'],
+  },
+  {
+    id: 'wooden',
+    label: 'Wooden Toys',
+    icon: '🧸',
+    slug: 'wooden-crafts-toys',
+    keywords: ['wood', 'wooden', 'toy', 'carving'],
+  },
+  {
+    id: 'pickles',
+    label: 'Pickles & Papad',
+    icon: '🫙',
+    slug: 'pickles-papad',
+    keywords: ['pickle', 'achar', 'papad', 'kurdai', 'home'],
+  },
+  {
+    id: 'dairy',
+    label: 'Desi Ghee & Dairy',
+    icon: '🧈',
+    slug: 'dairy-ghee',
+    keywords: ['ghee', 'dairy', 'milk', 'paneer'],
+  },
+  {
+    id: 'footwear',
+    label: 'Leather & Kolhapuri',
+    icon: '👞',
+    slug: 'leather-footwear',
+    keywords: ['kolhapuri', 'chappal', 'leather', 'footwear'],
+  },
+  {
+    id: 'brass',
+    label: 'Brass & Copperware',
+    icon: '🪔',
+    slug: 'brass-copperware',
+    keywords: ['brass', 'copper', 'tamba', 'pital', 'lamp', 'pooja'],
+  },
+];
+
+interface SellerCardData {
   id: string;
   name: string;
   slug: string;
   city: string;
+  address: string;
   phone: string;
+  whatsapp?: string | null;
+  description?: string | null;
   isVerified: boolean;
   supportsDelivery: boolean;
   supportsPickup: boolean;
-  distanceKm?: number | null;
   imageUrl?: string | null;
   itemCount: number;
 }
 
 export default function HomePage() {
-  const { t, i18n } = useTranslation();
-  const { user } = useAuth();
+  const { t } = useTranslation();
   const { addToCart, getItemQuantity } = useCart();
   const navigate = useNavigate();
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [activeCategory, setActiveCategory] = useState<string>('all');
-  const [sellers, setSellers] = useState<SellerDisplay[]>([]);
-  const [products, setProducts] = useState<Product[]>([]);
+  const [dbCategories, setDbCategories] = useState<Category[]>([]);
+  const [activeTabId, setActiveTabId] = useState<string>('all');
+  const [allShops, setAllShops] = useState<Shop[]>([]);
+  const [allProducts, setAllProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const isDevanagari = i18n.language?.startsWith('hi') || i18n.language?.startsWith('mr');
-
-  useEffect(() => {
-    let active = true;
-    api
-      .get<{ categories: Category[] }>('/shops/categories')
-      .then((res) => {
-        if (active) setCategories(res.data.categories || []);
-      })
-      .catch((err) => console.error('Categories error:', err));
-    return () => {
-      active = false;
-    };
-  }, []);
-
   useEffect(() => {
     let active = true;
 
-    const loadTabData = async () => {
+    const loadData = async () => {
       setLoading(true);
       try {
-        const params = new URLSearchParams({ sort: 'nearby' });
-        const shopParams = new URLSearchParams();
-        if (user?.latitude != null && user?.longitude != null) {
-          params.set('lat', String(user.latitude));
-          params.set('lng', String(user.longitude));
-          shopParams.set('lat', String(user.latitude));
-          shopParams.set('lng', String(user.longitude));
-        }
+        const [catRes, shopRes, prodRes] = await Promise.all([
+          api.get<{ categories: Category[] }>('/shops/categories'),
+          api.get<{ shops: Shop[] }>('/shops'),
+          api.get<{ products: Product[] }>('/products?sort=newest'),
+        ]);
+        if (!active) return;
 
-        if (activeCategory === 'all') {
-          const [shopRes, prodRes] = await Promise.all([
-            api.get<{ shops: Shop[] }>(`/shops?${shopParams.toString()}`),
-            api.get<{ products: Product[] }>(`/products?${params.toString()}`),
-          ]);
-          if (!active) return;
-
-          setSellers(
-            (shopRes.data.shops || []).map((s) => ({
-              id: s.id,
-              name: s.name,
-              slug: s.slug,
-              city: s.city,
-              phone: s.phone,
-              isVerified: s.isVerified,
-              supportsDelivery: s.supportsDelivery,
-              supportsPickup: s.supportsPickup,
-              distanceKm: s.distanceKm,
-              imageUrl: s.imageUrl,
-              itemCount: s._count?.products ?? 0,
-            }))
-          );
-          setProducts((prodRes.data.products || []).slice(0, 8));
-        } else {
-          params.set('category', activeCategory);
-          const prodRes = await api.get<{ products: Product[] }>(`/products?${params.toString()}`);
-          if (!active) return;
-
-          const catProducts = prodRes.data.products || [];
-          setProducts(catProducts.slice(0, 8));
-
-          const sellerMap = new Map<string, SellerDisplay>();
-          for (const prod of catProducts) {
-            if (!prod.shop) continue;
-            const existing = sellerMap.get(prod.shop.id);
-            if (existing) {
-              existing.itemCount += 1;
-            } else {
-              sellerMap.set(prod.shop.id, {
-                id: prod.shop.id,
-                name: prod.shop.name,
-                slug: prod.shop.slug,
-                city: prod.shop.city,
-                phone: prod.shop.phone,
-                isVerified: prod.shop.isVerified,
-                supportsDelivery: prod.shop.supportsDelivery,
-                supportsPickup: prod.shop.supportsPickup,
-                distanceKm: prod.distanceKm,
-                itemCount: 1,
-              });
-            }
-          }
-          setSellers(Array.from(sellerMap.values()));
-        }
+        setDbCategories(catRes.data.categories || []);
+        setAllShops(shopRes.data.shops || []);
+        setAllProducts(prodRes.data.products || []);
       } catch (err) {
-        console.error('Home tab load error:', err);
+        console.error('Home load error:', err);
       } finally {
         if (active) setLoading(false);
       }
     };
 
-    void loadTabData();
+    void loadData();
     return () => {
       active = false;
     };
-  }, [activeCategory, user?.latitude, user?.longitude]);
+  }, []);
 
-  const handleSearch = (e: FormEvent) => {
+  const businessTabs: BusinessTabItem[] = useMemo(() => {
+    const merged = [...DEFAULT_BUSINESS_TABS];
+    for (const cat of dbCategories) {
+      const exists = merged.some(
+        (tItem) =>
+          tItem.slug === cat.slug || tItem.label.toLowerCase() === cat.nameEn.toLowerCase()
+      );
+      if (!exists) {
+        merged.push({
+          id: `db-${cat.id}`,
+          label: cat.nameEn,
+          icon: cat.icon || '🏷️',
+          slug: cat.slug,
+          keywords: [cat.nameEn.toLowerCase(), cat.slug.toLowerCase()],
+        });
+      }
+    }
+    return merged;
+  }, [dbCategories]);
+
+  const activeTab =
+    businessTabs.find((tab) => tab.id === activeTabId) || businessTabs[0];
+
+  const { sellers, products } = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+
+    if (activeTab.id === 'all') {
+      const filteredShops = allShops.filter((s) => {
+        if (!q) return true;
+        return `${s.name} ${s.city} ${s.address} ${s.description || ''}`
+          .toLowerCase()
+          .includes(q);
+      });
+
+      const filteredProds = allProducts.filter((p) => {
+        if (!q) return true;
+        return `${p.name} ${p.description || ''} ${p.shop?.name || ''} ${p.category?.nameEn || ''}`
+          .toLowerCase()
+          .includes(q);
+      });
+
+      const mappedSellers: SellerCardData[] = filteredShops.map((s) => ({
+        id: s.id,
+        name: s.name,
+        slug: s.slug,
+        city: s.city,
+        address: s.address,
+        phone: s.phone,
+        whatsapp: s.whatsapp,
+        description: s.description,
+        isVerified: s.isVerified,
+        supportsDelivery: s.supportsDelivery,
+        supportsPickup: s.supportsPickup,
+        imageUrl: s.imageUrl,
+        itemCount: s._count?.products ?? 0,
+      }));
+
+      return { sellers: mappedSellers, products: filteredProds.slice(0, 8) };
+    }
+
+    const matchingProducts = allProducts.filter((p) => {
+      const catSlug = (p.category?.slug || '').toLowerCase();
+      const catName = `${p.category?.nameEn || ''} ${p.category?.nameHi || ''}`.toLowerCase();
+      const text = `${p.name} ${p.description || ''} ${catName} ${catSlug}`.toLowerCase();
+
+      const matchesTab =
+        (activeTab.slug && catSlug === activeTab.slug) ||
+        activeTab.keywords.some((kw) => text.includes(kw));
+
+      if (!matchesTab) return false;
+      if (!q) return true;
+      return `${p.name} ${p.description || ''} ${p.shop?.name || ''}`
+        .toLowerCase()
+        .includes(q);
+    });
+
+    const matchingShops = allShops.filter((s) => {
+      const shopText = `${s.name} ${s.description || ''} ${s.address}`.toLowerCase();
+      const hasProduct = matchingProducts.some((p) => p.shopId === s.id);
+      const matchesTab =
+        hasProduct || activeTab.keywords.some((kw) => shopText.includes(kw));
+
+      if (!matchesTab) return false;
+      if (!q) return true;
+      return `${s.name} ${s.city} ${s.address} ${s.description || ''}`
+        .toLowerCase()
+        .includes(q);
+    });
+
+    const sellerMap = new Map<string, SellerCardData>();
+    for (const s of matchingShops) {
+      const countInCat = matchingProducts.filter((p) => p.shopId === s.id).length;
+      sellerMap.set(s.id, {
+        id: s.id,
+        name: s.name,
+        slug: s.slug,
+        city: s.city,
+        address: s.address,
+        phone: s.phone,
+        whatsapp: s.whatsapp,
+        description: s.description,
+        isVerified: s.isVerified,
+        supportsDelivery: s.supportsDelivery,
+        supportsPickup: s.supportsPickup,
+        imageUrl: s.imageUrl,
+        itemCount: countInCat > 0 ? countInCat : s._count?.products ?? 0,
+      });
+    }
+
+    return {
+      sellers: Array.from(sellerMap.values()),
+      products: matchingProducts.slice(0, 8),
+    };
+  }, [activeTab, allProducts, allShops, searchQuery]);
+
+  const handleSearchSubmit = (e: FormEvent) => {
     e.preventDefault();
     const q = searchQuery.trim();
-    navigate(q ? `/explore?search=${encodeURIComponent(q)}` : '/explore');
+    if (q) {
+      navigate(`/explore?search=${encodeURIComponent(q)}`);
+    }
   };
 
-  const selectedCatObj = categories.find((c) => c.slug === activeCategory);
-  const activeBusinessTitle = selectedCatObj
-    ? `${isDevanagari ? selectedCatObj.nameHi : selectedCatObj.nameEn} Sellers`
-    : t('common.nearbyShops');
-
   return (
-    <div className="pb-14">
-      {/* Flipkart-Style Marketplace Banner */}
-      <section className="relative overflow-hidden bg-gradient-to-r from-brand-700 via-brand-600 to-ink-900 text-white">
-        <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 lg:py-14">
-          <div className="max-w-3xl">
-            <h1 className="text-2xl font-extrabold leading-tight tracking-tight sm:text-4xl">
-              {t('hero.title')}
-            </h1>
-            <p className="mt-2.5 max-w-2xl text-sm text-brand-100 sm:text-base">
-              Shop directly from local artisans, weavers, farmers, and neighborhood businesses that
-              bring authentic handcrafted products straight to you.
-            </p>
-
-            {/* Search Bar */}
-            <form onSubmit={handleSearch} className="mt-6 flex flex-col gap-2.5 sm:flex-row">
-              <div className="relative flex-1">
-                <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder={t('common.searchPlaceholder')}
-                  className="w-full rounded-xl border border-white/20 bg-white py-3 pl-11 pr-4 text-sm text-ink-900 shadow-md placeholder:text-slate-400 focus:border-gold-500 focus:outline-none"
-                />
-              </div>
-              <button
-                type="submit"
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-gold-500 px-6 py-3 text-sm font-extrabold text-ink-900 shadow-md transition hover:bg-gold-600 hover:text-white"
-              >
-                <Search className="h-4 w-4" />
-                {t('nav.explore')}
-              </button>
-            </form>
-          </div>
-        </div>
-      </section>
-
-      <div className="mx-auto max-w-7xl space-y-10 px-4 pt-7 sm:px-6 lg:px-8">
-        {/* Business Category Tabs */}
-        <section>
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg font-extrabold text-ink-900 sm:text-xl">
-              Shop by Local Business Category
-            </h2>
-            <Link
-              to="/explore"
-              className="inline-flex items-center gap-1 text-xs font-bold text-brand-600 hover:text-brand-700 sm:text-sm"
-            >
-              Explore All <ArrowRight className="h-4 w-4" />
-            </Link>
-          </div>
-
-          <div className="mt-3.5 flex gap-2.5 overflow-x-auto pb-2">
+    <div className="overflow-x-hidden pb-14">
+      {/* Search Bar Only */}
+      <div className="border-b border-slate-200 bg-surface">
+        <div className="mx-auto max-w-7xl px-4 py-3 sm:px-6 lg:px-8">
+          <form onSubmit={handleSearchSubmit} className="flex items-center gap-2">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search..."
+                className="w-full rounded-xl border border-slate-200 bg-slate-50/70 py-2.5 pl-10 pr-4 text-sm text-ink-900 placeholder:text-slate-400 focus:border-brand-500 focus:bg-white focus:outline-none"
+              />
+            </div>
             <button
-              type="button"
-              onClick={() => setActiveCategory('all')}
-              className={`inline-flex shrink-0 items-center gap-2 rounded-xl border px-4 py-2 text-sm font-bold transition ${
-                activeCategory === 'all'
-                  ? 'border-brand-600 bg-brand-600 text-white shadow-sm'
-                  : 'border-slate-200 bg-surface text-ink-900 hover:border-brand-500'
-              }`}
+              type="submit"
+              aria-label="Search"
+              className="inline-flex shrink-0 items-center justify-center rounded-xl bg-brand-600 px-4 py-2.5 text-white transition hover:bg-brand-700"
             >
-              <span>🏪</span>
-              <span>All Businesses</span>
+              <Search className="h-4 w-4" />
             </button>
+          </form>
+        </div>
+      </div>
 
-            {categories.map((cat) => {
-              const isActive = activeCategory === cat.slug;
+      {/* Horizontal Business Tabs Strip */}
+      <div className="border-b border-slate-200 bg-surface">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          <div className="flex gap-5 overflow-x-auto pt-3">
+            {businessTabs.map((tab) => {
+              const isSelected = tab.id === activeTabId;
               return (
                 <button
-                  key={cat.id}
+                  key={tab.id}
                   type="button"
-                  onClick={() => setActiveCategory(cat.slug)}
-                  className={`inline-flex shrink-0 items-center gap-2 rounded-xl border px-4 py-2 text-sm font-bold transition ${
-                    isActive
-                      ? 'border-brand-600 bg-brand-600 text-white shadow-sm'
-                      : 'border-slate-200 bg-surface text-ink-900 hover:border-brand-500'
+                  onClick={() => setActiveTabId(tab.id)}
+                  className={`group flex shrink-0 flex-col items-center gap-1.5 border-b-2 pb-2.5 transition ${
+                    isSelected
+                      ? 'border-brand-600 text-brand-700'
+                      : 'border-transparent text-ink-600 hover:text-ink-900'
                   }`}
                 >
-                  <span>{cat.icon || '🏺'}</span>
-                  <span>{isDevanagari ? cat.nameHi : cat.nameEn}</span>
+                  <span
+                    className={`flex h-10 w-10 items-center justify-center rounded-xl text-xl transition ${
+                      isSelected ? 'bg-brand-50' : 'bg-slate-100 group-hover:bg-brand-50/60'
+                    }`}
+                  >
+                    {tab.icon}
+                  </span>
+                  <span className="whitespace-nowrap text-xs font-bold">{tab.label}</span>
                 </button>
               );
             })}
           </div>
-        </section>
+        </div>
+      </div>
 
-        {/* Sellers List for Selected Business Tab */}
+      <div className="mx-auto max-w-7xl space-y-10 px-4 pt-7 sm:px-6 lg:px-8">
+        {/* Sellers in Selected Tab */}
         <section>
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg font-extrabold text-ink-900 sm:text-xl">
-              {activeBusinessTitle}{' '}
-              <span className="text-sm font-semibold text-brand-600">({sellers.length})</span>
-            </h2>
-            {activeCategory !== 'all' && (
-              <Link
-                to={`/explore?category=${encodeURIComponent(activeCategory)}`}
-                className="inline-flex items-center gap-1 text-xs font-bold text-brand-600 hover:text-brand-700 sm:text-sm"
-              >
-                Filter More <ArrowRight className="h-4 w-4" />
-              </Link>
-            )}
+          <div className="flex items-center justify-between gap-2">
+            <h1 className="text-xl font-extrabold text-ink-900 sm:text-2xl">
+              {activeTab.icon} {activeTab.label}{' '}
+              <span className="text-sm font-bold text-brand-600">({sellers.length})</span>
+            </h1>
+
+            <Link
+              to="/explore"
+              className="inline-flex items-center gap-1 text-xs font-bold text-brand-600 hover:text-brand-700 sm:text-sm"
+            >
+              {t('nav.explore')} <ArrowRight className="h-4 w-4" />
+            </Link>
           </div>
 
           {loading ? (
@@ -262,18 +367,18 @@ export default function HomePage() {
               {Array.from({ length: 3 }).map((_, idx) => (
                 <div
                   key={idx}
-                  className="h-40 animate-pulse rounded-2xl border border-slate-200 bg-slate-100"
+                  className="h-48 animate-pulse rounded-2xl border border-slate-200 bg-slate-100"
                 />
               ))}
             </div>
           ) : sellers.length === 0 ? (
             <div className="mt-4 rounded-2xl border border-dashed border-slate-300 bg-surface p-8 text-center">
-              <p className="text-sm font-semibold text-ink-900">
-                No sellers have listed products in this category yet.
+              <p className="text-sm font-bold text-ink-900">
+                No {activeTab.label} sellers listed yet.
               </p>
               <Link
                 to="/register"
-                className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-gold-500 px-4 py-2 text-xs font-bold text-ink-900 hover:bg-gold-600 hover:text-white"
+                className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-gold-500 px-4 py-2 text-xs font-extrabold text-ink-900 hover:bg-gold-600 hover:text-white"
               >
                 <Store className="h-3.5 w-3.5" />
                 Become a Seller
@@ -281,104 +386,119 @@ export default function HomePage() {
             </div>
           ) : (
             <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {sellers.map((shop) => (
-                <div
-                  key={shop.id}
-                  className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-surface p-5 shadow-sm transition hover:border-brand-500 hover:shadow-md"
-                >
-                  <div>
-                    <div className="flex items-start gap-3">
-                      <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-brand-50 text-brand-700">
-                        {shop.imageUrl ? (
-                          <img
-                            src={shop.imageUrl}
-                            alt={shop.name}
-                            className="h-full w-full object-cover"
-                          />
-                        ) : (
-                          <Store className="h-6 w-6" />
+              {sellers.map((seller) => {
+                const cleanWa = (seller.whatsapp || seller.phone).replace(/[^0-9]/g, '');
+                const waNumber = cleanWa.length === 10 ? `91${cleanWa}` : cleanWa;
+
+                return (
+                  <div
+                    key={seller.id}
+                    className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-surface p-5 shadow-sm transition hover:border-brand-500 hover:shadow-md"
+                  >
+                    <div>
+                      <div className="flex items-start gap-3">
+                        <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-brand-50 text-brand-700">
+                          {seller.imageUrl ? (
+                            <img
+                              src={seller.imageUrl}
+                              alt={seller.name}
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            <Store className="h-6 w-6" />
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <h2 className="flex items-center gap-1 truncate text-base font-extrabold text-ink-900">
+                            {seller.name}
+                            {seller.isVerified && (
+                              <BadgeCheck className="h-4 w-4 shrink-0 text-brand-600" />
+                            )}
+                          </h2>
+                          <p className="mt-0.5 flex items-center gap-1 text-xs text-ink-600">
+                            <MapPin className="h-3.5 w-3.5 shrink-0 text-gold-600" />
+                            <span className="truncate">
+                              {seller.address}, {seller.city}
+                            </span>
+                          </p>
+                        </div>
+                      </div>
+
+                      {seller.description && (
+                        <p className="mt-3 line-clamp-2 text-xs text-ink-600">
+                          {seller.description}
+                        </p>
+                      )}
+
+                      <div className="mt-3 flex flex-wrap gap-1.5">
+                        <span className="rounded-lg bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-ink-900">
+                          {seller.itemCount} {seller.itemCount === 1 ? 'Item' : 'Items'}
+                        </span>
+                        <span className="rounded-lg bg-brand-50 px-2.5 py-0.5 text-[11px] font-semibold text-brand-700">
+                          Ph: {seller.phone}
+                        </span>
+                        {seller.supportsDelivery && (
+                          <span className="inline-flex items-center gap-1 rounded-lg bg-brand-50 px-2 py-0.5 text-[11px] font-semibold text-brand-700">
+                            <Truck className="h-3 w-3" />
+                            {t('common.delivery')}
+                          </span>
+                        )}
+                        {seller.supportsPickup && (
+                          <span className="inline-flex items-center gap-1 rounded-lg bg-gold-50 px-2 py-0.5 text-[11px] font-semibold text-gold-600">
+                            <Package className="h-3 w-3" />
+                            {t('common.pickup')}
+                          </span>
                         )}
                       </div>
-                      <div className="min-w-0 flex-1">
-                        <h3 className="flex items-center gap-1 truncate text-base font-bold text-ink-900">
-                          {shop.name}
-                          {shop.isVerified && (
-                            <BadgeCheck className="h-4 w-4 shrink-0 text-brand-600" />
-                          )}
-                        </h3>
-                        <p className="mt-0.5 flex items-center gap-1 text-xs text-ink-600">
-                          <MapPin className="h-3.5 w-3.5 text-gold-600" />
-                          {shop.city}
-                          {shop.distanceKm != null && (
-                            <span className="font-semibold text-brand-700">
-                              • {shop.distanceKm} {t('common.kmAway')}
-                            </span>
-                          )}
-                        </p>
-                      </div>
                     </div>
 
-                    <div className="mt-3 flex flex-wrap gap-1.5">
-                      <span className="rounded-lg bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-ink-900">
-                        {shop.itemCount} {shop.itemCount === 1 ? 'Product' : 'Products'}
-                      </span>
-                      {shop.supportsDelivery && (
-                        <span className="inline-flex items-center gap-1 rounded-lg bg-brand-50 px-2 py-0.5 text-[11px] font-semibold text-brand-700">
-                          <Truck className="h-3 w-3" />
-                          {t('common.delivery')}
-                        </span>
+                    <div className="mt-4 flex items-center gap-2 border-t border-slate-100 pt-3">
+                      <a
+                        href={`tel:${seller.phone}`}
+                        className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-ink-900 hover:border-brand-500 hover:text-brand-700"
+                      >
+                        <Phone className="h-3.5 w-3.5 text-brand-600" />
+                        Call
+                      </a>
+                      {waNumber && (
+                        <a
+                          href={`https://wa.me/${waNumber}?text=${encodeURIComponent(
+                            `Namaste! Enquiring from ${seller.name} on MITTI MART.`
+                          )}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-ink-900 hover:border-brand-500 hover:text-brand-700"
+                        >
+                          <MessageCircle className="h-3.5 w-3.5 text-gold-600" />
+                          WhatsApp
+                        </a>
                       )}
-                      {shop.supportsPickup && (
-                        <span className="inline-flex items-center gap-1 rounded-lg bg-gold-50 px-2 py-0.5 text-[11px] font-semibold text-gold-600">
-                          <Package className="h-3 w-3" />
-                          {t('common.pickup')}
-                        </span>
-                      )}
+                      <Link
+                        to={`/shop/${seller.slug}`}
+                        className="ml-auto inline-flex items-center rounded-xl bg-brand-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-brand-700"
+                      >
+                        {t('common.viewShop')} →
+                      </Link>
                     </div>
                   </div>
-
-                  <div className="mt-4 flex items-center gap-2 border-t border-slate-100 pt-3">
-                    <a
-                      href={`tel:${shop.phone}`}
-                      className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-ink-900 hover:border-brand-500 hover:text-brand-700"
-                    >
-                      <Phone className="h-3.5 w-3.5 text-brand-600" />
-                      Call
-                    </a>
-                    <Link
-                      to={`/shop/${shop.slug}`}
-                      className="ml-auto inline-flex items-center rounded-xl bg-brand-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-brand-700"
-                    >
-                      {t('common.viewShop')} →
-                    </Link>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>
 
-        {/* Products Grid */}
+        {/* Products in Selected Tab */}
         {products.length > 0 && (
           <section>
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg font-extrabold text-ink-900 sm:text-xl">
-                {selectedCatObj
-                  ? `${isDevanagari ? selectedCatObj.nameHi : selectedCatObj.nameEn} Products`
-                  : t('common.featuredProducts')}
-              </h2>
-              <Link
-                to={activeCategory === 'all' ? '/explore' : `/explore?category=${activeCategory}`}
-                className="inline-flex items-center gap-1 text-xs font-bold text-brand-600 hover:text-brand-700 sm:text-sm"
-              >
-                See More <ArrowRight className="h-4 w-4" />
-              </Link>
-            </div>
+            <h2 className="text-lg font-extrabold text-ink-900 sm:text-xl">
+              {activeTab.label} Products
+            </h2>
 
             <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               {products.map((product) => {
                 const qtyInCart = getItemQuantity(product.id);
                 const outOfStock = product.stock <= 0;
+
                 return (
                   <div
                     key={product.id}
@@ -396,7 +516,7 @@ export default function HomePage() {
                         />
                       ) : (
                         <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-brand-50 to-gold-50 text-4xl">
-                          {product.category?.icon || '🏺'}
+                          {activeTab.icon || '🛍️'}
                         </div>
                       )}
                     </Link>
@@ -405,9 +525,7 @@ export default function HomePage() {
                       <div>
                         <div className="flex items-center justify-between gap-2">
                           <span className="truncate text-[11px] font-semibold uppercase text-brand-600">
-                            {isDevanagari
-                              ? product.category?.nameHi || product.category?.nameEn
-                              : product.category?.nameEn}
+                            {product.category?.nameEn || activeTab.label}
                           </span>
                           {product.avgRating ? (
                             <span className="inline-flex items-center gap-0.5 text-xs font-bold text-gold-600">
