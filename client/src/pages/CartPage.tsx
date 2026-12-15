@@ -54,6 +54,11 @@ interface CartContextLike {
   clearCart?: () => void;
 }
 
+interface ProductWithShopResponse {
+  id: string;
+  shop?: CartShopInfo | null;
+}
+
 function normalizeCartItem(raw: unknown): NormalizedCartItem | null {
   if (!raw || typeof raw !== 'object') return null;
   const record = raw as Record<string, unknown>;
@@ -110,12 +115,67 @@ export default function CartPage() {
   const { user, isAuthenticated, loading: authLoading } = useAuth();
   const cartApi = useCart() as unknown as CartContextLike;
 
-  const items = useMemo<NormalizedCartItem[]>(() => {
+  const rawItems = useMemo<NormalizedCartItem[]>(() => {
     const rawList = Array.isArray(cartApi.items) ? cartApi.items : [];
     return rawList
       .map(normalizeCartItem)
       .filter((item): item is NormalizedCartItem => item !== null);
   }, [cartApi.items]);
+
+  // Auto-resolve shop details if any cart item is missing coordinates/address
+  const [resolvedShopMap, setResolvedShopMap] = useState<Record<string, CartShopInfo>>({});
+  const [loadingShops, setLoadingShops] = useState(false);
+
+  useEffect(() => {
+    const missingShopItems = rawItems.filter(
+      (item) =>
+        !resolvedShopMap[item.productId] &&
+        (!item.shop || !item.shop.address || item.shop.latitude === undefined)
+    );
+
+    if (missingShopItems.length === 0) return;
+
+    let active = true;
+    setLoadingShops(true);
+
+    api
+      .get<{ products: ProductWithShopResponse[] }>('/products?limit=100')
+      .then((res) => {
+        if (!active) return;
+        const products = res.data.products || [];
+        const nextMap: Record<string, CartShopInfo> = {};
+        for (const item of missingShopItems) {
+          const found = products.find((p) => p.id === item.productId);
+          if (found?.shop) {
+            nextMap[item.productId] = found.shop;
+          }
+        }
+        if (Object.keys(nextMap).length > 0) {
+          setResolvedShopMap((prev) => ({ ...prev, ...nextMap }));
+        }
+      })
+      .catch(() => {
+        // Non-blocking fallback
+      })
+      .finally(() => {
+        if (active) setLoadingShops(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [rawItems, resolvedShopMap]);
+
+  const items = useMemo<NormalizedCartItem[]>(
+    () =>
+      rawItems.map((item) => ({
+        ...item,
+        shop: resolvedShopMap[item.productId]
+          ? { ...(item.shop || {}), ...resolvedShopMap[item.productId] }
+          : item.shop,
+      })),
+    [rawItems, resolvedShopMap]
+  );
 
   const subtotal = useMemo(
     () => items.reduce((sum, item) => sum + item.price * item.quantity, 0),
@@ -140,7 +200,6 @@ export default function CartPage() {
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('COD');
   const [customerPhone, setCustomerPhone] = useState(user?.phone || '');
   const [deliveryAddress, setDeliveryAddress] = useState(user?.address || '');
-  const [notes, setNotes] = useState('');
 
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [mapsModalShop, setMapsModalShop] = useState<CartShopInfo | null>(null);
@@ -177,9 +236,13 @@ export default function CartPage() {
   const handleSelectPickup = () => {
     setFulfillmentType('PICKUP');
     setError(null);
-    // Ask permission to show shop location on Google Maps right away
+    // Trigger Google Maps permission prompt right away for the shop location
     if (pickupShops.length > 0) {
       setMapsModalShop(pickupShops[0]);
+    } else if (items.length > 0) {
+      setMapsModalShop({
+        name: items[0].name,
+      });
     }
   };
 
@@ -187,7 +250,7 @@ export default function CartPage() {
     if (!mapsModalShop) return;
     let targetShop = mapsModalShop;
 
-    // If coordinates aren't already attached to the cart item, fetch shop coordinates cleanly
+    // Fetch exact coordinates if not already present
     if (
       (targetShop.latitude === undefined || targetShop.longitude === undefined) &&
       (targetShop.slug || targetShop.id)
@@ -201,7 +264,7 @@ export default function CartPage() {
           targetShop = { ...targetShop, ...res.data.shop };
         }
       } catch {
-        // Fallback cleanly to address/city search query
+        // Fallback to address/city search query
       } finally {
         setResolvingMap(false);
       }
@@ -236,14 +299,15 @@ export default function CartPage() {
     const shopsSnapshot = [...pickupShops];
 
     try {
+      const cleanAddress =
+        fulfillmentType === 'DELIVERY' ? deliveryAddress.trim() : 'Store Pickup by Customer';
+
       const res = await api.post<{ order?: { orderNumber?: string } }>('/orders', {
         fulfillmentType,
-        // For Store Pickup, UI hides COD/Online payment; keep backend enum valid silently
         paymentMethod: fulfillmentType === 'PICKUP' ? 'COD' : paymentMethod,
         customerPhone: customerPhone.trim(),
-        deliveryAddress:
-          fulfillmentType === 'DELIVERY' ? deliveryAddress.trim() : 'Store Pickup by Customer',
-        notes: notes.trim() || undefined,
+        shippingAddress: cleanAddress,
+        deliveryAddress: cleanAddress,
         items: items.map((item) => ({
           productId: item.productId,
           quantity: item.quantity,
@@ -258,7 +322,6 @@ export default function CartPage() {
         shops: shopsSnapshot,
       });
 
-      // For Store Pickup, prompt Google Maps permission after order confirmation if available
       if (fulfillmentType === 'PICKUP' && shopsSnapshot.length > 0) {
         setMapsModalShop(shopsSnapshot[0]);
       }
@@ -328,7 +391,7 @@ export default function CartPage() {
           )}
           <p className="mt-2 text-sm text-ink-600">
             {placedOrder.fulfillmentType === 'PICKUP'
-              ? 'Your Store Pickup request has been sent to the artisan. Visit the shop using Google Maps directions below.'
+              ? 'Your Store Pickup order is confirmed. Open the exact shop location in Google Maps below.'
               : 'Your order has been shared with the local artisan for delivery.'}
           </p>
 
@@ -394,7 +457,7 @@ export default function CartPage() {
                   <div>
                     <h3 className="text-base font-extrabold text-ink-900">Open Google Maps?</h3>
                     <p className="text-xs text-ink-600">
-                      Allow permission to navigate to the pickup shop
+                      Allow permission to view the pickup shop&apos;s exact location
                     </p>
                   </div>
                 </div>
@@ -473,10 +536,7 @@ export default function CartPage() {
             {items.length} {items.length === 1 ? 'item' : 'items'} ready for checkout
           </p>
         </div>
-        <Link
-          to="/explore"
-          className="text-xs font-bold text-brand-700 hover:underline"
-        >
+        <Link to="/explore" className="text-xs font-bold text-brand-700 hover:underline">
           + Add More Items
         </Link>
       </div>
@@ -578,7 +638,10 @@ export default function CartPage() {
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() => setFulfillmentType('DELIVERY')}
+                onClick={() => {
+                  setFulfillmentType('DELIVERY');
+                  setError(null);
+                }}
                 className={`flex flex-col items-center gap-1 rounded-2xl border p-3 text-xs font-extrabold transition ${
                   fulfillmentType === 'DELIVERY'
                     ? 'border-brand-600 bg-brand-50 text-brand-700 shadow-2xs'
@@ -604,7 +667,7 @@ export default function CartPage() {
             </div>
           </div>
 
-          {/* Store Pickup Info + Direct Google Maps Location Card (NO COD / Payment Options) */}
+          {/* Store Pickup Direct Shop Location Card (NO COD / Payment Options) */}
           {fulfillmentType === 'PICKUP' && (
             <div className="mt-4 rounded-2xl border border-brand-200 bg-brand-50/60 p-4">
               <div className="flex items-start gap-2">
@@ -612,15 +675,17 @@ export default function CartPage() {
                 <div className="text-xs text-brand-900">
                   <p className="font-extrabold">Direct Store Pickup</p>
                   <p className="mt-0.5 text-brand-800">
-                    Inspect and collect your order directly from the shop. No delivery fees or
-                    online checkout needed.
+                    Visit the shop directly to inspect and collect your order. Pay at the shop — no
+                    delivery charges.
                   </p>
                 </div>
               </div>
 
-              {pickupShops.length > 0 && (
-                <div className="mt-3 space-y-2 border-t border-brand-200/70 pt-3">
-                  {pickupShops.map((shop, idx) => (
+              <div className="mt-3 space-y-2 border-t border-brand-200/70 pt-3">
+                {loadingShops && pickupShops.length === 0 ? (
+                  <p className="text-xs font-semibold text-brand-700">Loading shop location...</p>
+                ) : pickupShops.length > 0 ? (
+                  pickupShops.map((shop, idx) => (
                     <div
                       key={`${shop.id || shop.name || idx}`}
                       className="flex flex-col gap-2 rounded-xl bg-white p-3 shadow-2xs"
@@ -640,12 +705,25 @@ export default function CartPage() {
                         className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-brand-600 px-3 py-2 text-xs font-extrabold text-white transition hover:bg-brand-700"
                       >
                         <Navigation className="h-3.5 w-3.5" />
-                        Show Shop Location on Google Maps
+                        Open Shop Location in Google Maps
                       </button>
                     </div>
-                  ))}
-                </div>
-              )}
+                  ))
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setMapsModalShop({
+                        name: items[0]?.name || 'MITTI MART Shop',
+                      })
+                    }
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-brand-600 px-3 py-2 text-xs font-extrabold text-white transition hover:bg-brand-700"
+                  >
+                    <Navigation className="h-3.5 w-3.5" />
+                    Open Shop Location in Google Maps
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
@@ -715,24 +793,6 @@ export default function CartPage() {
               </div>
             </>
           )}
-
-          {/* Optional Note */}
-          <div className="mt-4">
-            <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-ink-600">
-              Note for Artisan (Optional)
-            </label>
-            <input
-              type="text"
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder={
-                fulfillmentType === 'PICKUP'
-                  ? 'e.g. I will visit around 5 PM'
-                  : 'e.g. Call before arriving'
-              }
-              className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm text-ink-900 focus:border-brand-500 focus:outline-none"
-            />
-          </div>
 
           {/* Price Summary */}
           <div className="mt-5 space-y-2 border-t border-slate-100 pt-4 text-sm">
