@@ -7,7 +7,6 @@ import { useAuth } from '../context/AuthContext';
 const DEMO_ACCOUNTS = [
   { label: 'Customer', email: 'customer@mittimart.in', password: 'Customer@123' },
   { label: 'Artisan Seller', email: 'artisan@mittimart.in', password: 'Seller@123' },
-  { label: 'Admin', email: 'admin@mittimart.in', password: 'Admin@123' },
 ];
 
 export default function LoginPage() {
@@ -124,7 +123,7 @@ export default function LoginPage() {
             <Sparkles className="h-3.5 w-3.5 text-gold-600" />
             Quick Demo Login (1-Tap Fill)
           </p>
-          <div className="mt-2.5 grid grid-cols-3 gap-2">
+          <div className="mt-2.5 grid grid-cols-2 gap-2">
             {DEMO_ACCOUNTS.map((demo) => (
               <button
                 key={demo.label}
@@ -134,7 +133,7 @@ export default function LoginPage() {
                   setPassword(demo.password);
                   setError('');
                 }}
-                className="rounded-xl border border-brand-500/30 bg-surface px-2 py-1.5 text-xs font-semibold text-ink-900 transition hover:border-brand-600 hover:bg-brand-50"
+                className="rounded-xl border border-brand-500/30 bg-surface px-3 py-1.5 text-xs font-semibold text-ink-900 transition hover:border-brand-600 hover:bg-brand-50"
               >
                 {demo.label}
               </button>
