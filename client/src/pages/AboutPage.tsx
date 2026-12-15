@@ -1,18 +1,12 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  Award,
   Building2,
   Compass,
   Eye,
-  GraduationCap,
   HeartHandshake,
-  Lightbulb,
-  ShieldCheck,
-  Sparkles,
   Store,
   Target,
-  Users,
 } from 'lucide-react';
 import MittiMartLogo from '../components/MittiMartLogo';
 
@@ -32,7 +26,7 @@ interface PersonProfile {
 const LEADERSHIP_PROFILES: PersonProfile[] = [
   {
     id: 'legacy',
-    sectionBadge: '1. THE LEGACY THAT INSPIRES US',
+    sectionBadge: 'THE LEGACY THAT INSPIRES US',
     name: 'Late Sahakar Maharshi Shri K. B. Rohamare (Dada)',
     title: 'Founder Chairman – Kopargaon Taluka Education Society',
     description:
@@ -44,9 +38,9 @@ const LEADERSHIP_PROFILES: PersonProfile[] = [
   },
   {
     id: 'principal',
-    sectionBadge: "2. FROM THE PRINCIPAL'S DESK",
+    sectionBadge: "FROM THE PRINCIPAL'S DESK",
     name: 'Prof. Dr. Vijay Thange',
-    title: 'Principal – K. J. Somaiya College of Arts, Commerce and Science',
+    title: 'Principal – K. J. Somaiya College of Arts, Commerce and Science, Kopargaon',
     description:
       "Believes in education beyond classrooms, encouraging innovation, entrepreneurship and practical learning. Mitti Mart reflects the institution's commitment to connecting education with community development.",
     imageUrl: '/images/principal-vijay-thange.jpeg',
@@ -58,7 +52,7 @@ const LEADERSHIP_PROFILES: PersonProfile[] = [
     id: 'trustee',
     sectionBadge: 'TRUSTEE – K. J. SOMAIYA COLLEGE',
     name: 'Sandeep Dada Rohamare',
-    title: 'Trustee – K. J. Somaiya College of Arts, Commerce and Science',
+    title: 'Trustee – K. J. Somaiya College of Arts, Commerce and Science, Kopargaon',
     roleLabel: 'Trustee – K. J. Somaiya College',
     description:
       'Supporting student innovation, institutional growth, and grassroots initiatives that empower local talent and small businesses across India.',
@@ -69,7 +63,7 @@ const LEADERSHIP_PROFILES: PersonProfile[] = [
   },
   {
     id: 'ideator',
-    sectionBadge: '3. THE IDEATOR OF MITTI MART',
+    sectionBadge: 'THE IDEATOR OF MITTI MART',
     name: 'Prof. Dr. R. A. Jadhav',
     title: 'Ideator of Mitti Mart',
     description:
@@ -183,8 +177,7 @@ export default function AboutPage() {
       <section className="relative overflow-hidden bg-gradient-to-br from-ink-900 via-brand-700 to-brand-600 text-white">
         <div className="relative mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8 lg:py-16">
           <div className="max-w-3xl">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3.5 py-1 text-xs font-semibold text-gold-100 ring-1 ring-white/20">
-              <Sparkles className="h-3.5 w-3.5 text-gold-500" />
+            <span className="inline-flex items-center rounded-full bg-white/15 px-3.5 py-1 text-xs font-semibold text-gold-100 ring-1 ring-white/20">
               All-India Local Business Marketplace
             </span>
 
@@ -196,7 +189,7 @@ export default function AboutPage() {
             </p>
             <p className="mt-3 inline-flex items-center gap-2 rounded-xl bg-white/10 px-3.5 py-1.5 text-xs font-semibold text-white ring-1 ring-white/20 sm:text-sm">
               <Building2 className="h-4 w-4 shrink-0 text-gold-500" />
-              <span>An initiative of K. J. Somaiya College of Arts, Commerce and Science.</span>
+              <span>An initiative of K. J. Somaiya College of Arts, Commerce and Science. Kopargaon</span>
             </p>
 
             <div className="mt-6 flex flex-wrap gap-3">
@@ -224,7 +217,6 @@ export default function AboutPage() {
         <section className="grid items-center gap-6 rounded-3xl border border-slate-200 bg-surface p-5 shadow-sm sm:p-8 lg:grid-cols-3">
           <div className="flex flex-col items-center justify-center rounded-2xl bg-gradient-to-br from-brand-50 to-gold-50 p-6 text-center sm:p-8">
             <MittiMartLogo size="lg" showText showTagline />
-            <p className="mt-3 text-xs font-bold text-brand-700">Selling Across India</p>
           </div>
 
           <div className="space-y-3 lg:col-span-2">
@@ -233,7 +225,7 @@ export default function AboutPage() {
               ABOUT US
             </span>
             <h2 className="text-xl font-extrabold text-ink-900 sm:text-3xl">
-              Helping Local Businesses Reach Customers Across India
+              An initiative of K. J. Somaiya College of Arts, Commerce and Science. Kopargaon
             </h2>
             <p className="text-sm leading-relaxed text-ink-600 sm:text-base">
               Mitti Mart is a digital marketplace connecting local artisans, farmers, traditional
@@ -245,63 +237,51 @@ export default function AboutPage() {
           </div>
         </section>
 
-        {/* Sections 1, 2, Trustee & 3 */}
+        {/* Leadership, Principal's Desk, Trustee & Ideator */}
         <section className="space-y-6">
           <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
-            {LEADERSHIP_PROFILES.map((person, index) => {
-              const BadgeIcon =
-                index === 0
-                  ? Award
-                  : index === 1
-                    ? GraduationCap
-                    : index === 2
-                      ? ShieldCheck
-                      : Lightbulb;
-              return (
-                <article
-                  key={person.id}
-                  className="flex flex-col overflow-hidden rounded-3xl border border-slate-200 bg-surface shadow-sm transition hover:-translate-y-1 hover:border-brand-500 hover:shadow-md"
-                >
-                  <div className="border-b border-slate-100 bg-slate-50/90 px-4 py-3">
-                    <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold tracking-wide text-brand-700">
-                      <BadgeIcon className="h-3.5 w-3.5 shrink-0 text-gold-600" />
-                      <span className="truncate">{person.sectionBadge}</span>
-                    </span>
-                  </div>
+            {LEADERSHIP_PROFILES.map((person) => (
+              <article
+                key={person.id}
+                className="flex flex-col overflow-hidden rounded-3xl border border-slate-200 bg-surface shadow-sm transition hover:-translate-y-1 hover:border-brand-500 hover:shadow-md"
+              >
+                <div className="border-b border-slate-100 bg-slate-50/90 px-4 py-3">
+                  <span className="block truncate text-[11px] font-extrabold tracking-wide text-brand-700">
+                    {person.sectionBadge}
+                  </span>
+                </div>
 
-                  <PortraitImage
-                    src={person.imageUrl}
-                    alt={person.imageLabel}
-                    initials={person.initials}
-                    accent={person.accent}
-                  />
+                <PortraitImage
+                  src={person.imageUrl}
+                  alt={person.imageLabel}
+                  initials={person.initials}
+                  accent={person.accent}
+                />
 
-                  <div className="flex flex-1 flex-col p-5">
-                    <h3 className="text-base font-extrabold text-ink-900">{person.name}</h3>
-                    <p className="mt-1 text-xs font-bold italic text-brand-600">{person.title}</p>
+                <div className="flex flex-1 flex-col p-5">
+                  <h3 className="text-base font-extrabold text-ink-900">{person.name}</h3>
+                  <p className="mt-1 text-xs font-bold italic text-brand-600">{person.title}</p>
 
-                    {person.roleLabel && (
-                      <div className="mt-2.5 rounded-xl bg-gold-50/80 px-3 py-1.5 text-[11px] font-semibold text-ink-900">
-                        {person.roleLabel}
-                      </div>
-                    )}
+                  {person.roleLabel && (
+                    <div className="mt-2.5 rounded-xl bg-gold-50/80 px-3 py-1.5 text-[11px] font-semibold text-ink-900">
+                      {person.roleLabel}
+                    </div>
+                  )}
 
-                    <p className="mt-3 text-xs leading-relaxed text-ink-600">
-                      {person.description}
-                    </p>
-                  </div>
-                </article>
-              );
-            })}
+                  <p className="mt-3 text-xs leading-relaxed text-ink-600">
+                    {person.description}
+                  </p>
+                </div>
+              </article>
+            ))}
           </div>
         </section>
 
-        {/* Section 4: OUR TEAM */}
+        {/* OUR TEAM */}
         <section className="space-y-6">
           <div className="text-center">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-50 px-3.5 py-1 text-xs font-extrabold uppercase tracking-wider text-brand-700">
-              <Users className="h-3.5 w-3.5" />
-              4. OUR TEAM
+            <span className="inline-flex items-center rounded-full bg-brand-50 px-3.5 py-1 text-xs font-extrabold uppercase tracking-wider text-brand-700">
+              OUR TEAM
             </span>
           </div>
 
