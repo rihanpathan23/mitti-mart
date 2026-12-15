@@ -8,7 +8,6 @@ import {
   GraduationCap,
   HeartHandshake,
   Lightbulb,
-  MapPin,
   ShieldCheck,
   Sparkles,
   Store,
@@ -38,7 +37,7 @@ const LEADERSHIP_PROFILES: PersonProfile[] = [
     title: 'Founder Chairman – Kopargaon Taluka Education Society',
     description:
       'A visionary leader who dedicated his efforts to rural education and social development. His vision laid the foundation of educational opportunities for rural communities and continues to inspire initiatives like Mitti Mart.',
-    imageUrl: '/images/rohamare-dada.jpeg',
+    imageUrl: '/images/rohamare-dada.png',
     imageLabel: 'Late Sahakar Maharshi Shri K. B. Rohamare',
     initials: 'KR',
     accent: 'gold',
@@ -47,7 +46,7 @@ const LEADERSHIP_PROFILES: PersonProfile[] = [
     id: 'principal',
     sectionBadge: "2. FROM THE PRINCIPAL'S DESK",
     name: 'Prof. Dr. Vijay Thange',
-    title: 'Principal – K. J. Somaiya College of Arts, Commerce and Science, Kopargaon',
+    title: 'Principal – K. J. Somaiya College of Arts, Commerce and Science',
     description:
       "Believes in education beyond classrooms, encouraging innovation, entrepreneurship and practical learning. Mitti Mart reflects the institution's commitment to connecting education with community development.",
     imageUrl: '/images/principal-vijay-thange.jpeg',
@@ -59,10 +58,10 @@ const LEADERSHIP_PROFILES: PersonProfile[] = [
     id: 'trustee',
     sectionBadge: 'TRUSTEE – K. J. SOMAIYA COLLEGE',
     name: 'Sandeep Dada Rohamare',
-    title: 'Trustee – K. J. Somaiya College of Arts, Commerce and Science, Kopargaon',
-    roleLabel: 'Trustee – Kopargaon Taluka Education Society & K. J. Somaiya College',
+    title: 'Trustee – K. J. Somaiya College of Arts, Commerce and Science',
+    roleLabel: 'Trustee – K. J. Somaiya College',
     description:
-      'Supporting student innovation, institutional growth, and grassroots community initiatives that empower local talent and rural enterprises around Kopargaon.',
+      'Supporting student innovation, institutional growth, and grassroots initiatives that empower local talent and small businesses across India.',
     imageUrl: '/images/trustee-sandeep-rohamare.jpeg',
     imageLabel: 'Sandeep Dada Rohamare',
     initials: 'SR',
@@ -74,7 +73,7 @@ const LEADERSHIP_PROFILES: PersonProfile[] = [
     name: 'Prof. Dr. R. A. Jadhav',
     title: 'Ideator of Mitti Mart',
     description:
-      'Conceptualised Mitti Mart with the vision of empowering local entrepreneurs through digital technology and connecting traditional businesses with modern marketplaces.',
+      'Conceptualised Mitti Mart with the vision of empowering local entrepreneurs through digital technology and connecting traditional businesses with modern marketplaces across India.',
     imageUrl: '/images/ideator-ra-jadhav.jpeg',
     imageLabel: 'Prof. Dr. R. A. Jadhav',
     initials: 'RJ',
@@ -111,9 +110,9 @@ const TEAM_MEMBERS: PersonProfile[] = [
     id: 'oa-dhanwate',
     name: 'Prof. O. A. Dhanwate',
     title: 'Department of Computer Science',
-    roleLabel: 'Technical Support and Digital Integration.',
+    roleLabel: 'Technical Support.',
     description:
-      'Provides technical guidance and supports website coordination, digital integration and platform development.',
+      'Provides technical guidance and supports campus technical coordination for the initiative.',
     imageUrl: '/images/team-oa-dhanwate.jpeg',
     imageLabel: 'Prof. O. A. Dhanwate',
     initials: 'OD',
@@ -123,9 +122,9 @@ const TEAM_MEMBERS: PersonProfile[] = [
     id: 'rihan-pathan',
     name: 'Rihan Pathan',
     title: 'T.Y. B.Sc. Computer Science',
-    roleLabel: 'Website Developer and Technical Implementation.',
+    roleLabel: 'Full-Stack Developer of Website — Developed whole MITTI MART website alone.',
     description:
-      'Responsible for website development, user interface implementation, backend integration and transforming the Mitti Mart concept into a functional digital marketplace.',
+      'Full-Stack Developer of Website — Developed whole MITTI MART website alone, handling frontend UI, backend APIs, database schema, localization, and end-to-end implementation.',
     imageUrl: '/images/team-rihan-pathan.jpeg',
     imageLabel: 'Rihan Pathan',
     initials: 'RP',
@@ -148,10 +147,10 @@ function PortraitImage({
 
   return (
     <div
-      className={`relative h-48 w-full overflow-hidden ${
+      className={`flex w-full items-center justify-center overflow-hidden border-b border-slate-100 p-3 ${
         accent === 'gold'
-          ? 'bg-gradient-to-br from-gold-100 via-gold-50 to-brand-50'
-          : 'bg-gradient-to-br from-brand-100 via-brand-50 to-slate-100'
+          ? 'bg-gradient-to-br from-gold-100/70 via-gold-50/50 to-brand-50/40'
+          : 'bg-gradient-to-br from-brand-100/70 via-brand-50/50 to-slate-100/60'
       }`}
     >
       {!failed ? (
@@ -159,10 +158,10 @@ function PortraitImage({
           src={src}
           alt={alt}
           onError={() => setFailed(true)}
-          className="h-full w-full object-cover object-top"
+          className="h-64 w-full rounded-2xl object-contain sm:h-72"
         />
       ) : (
-        <div className="flex h-full w-full flex-col items-center justify-center px-4 text-center">
+        <div className="flex h-56 w-full flex-col items-center justify-center rounded-2xl px-4 text-center">
           <div
             className={`flex h-16 w-16 items-center justify-center rounded-2xl text-xl font-extrabold shadow-sm ${
               accent === 'gold' ? 'bg-gold-500 text-ink-900' : 'bg-brand-600 text-white'
@@ -170,7 +169,7 @@ function PortraitImage({
           >
             {initials}
           </div>
-          <span className="mt-2 text-[11px] font-semibold text-ink-600">Photo: {alt}</span>
+          <span className="mt-2 text-xs font-semibold text-ink-600">{alt}</span>
         </div>
       )}
     </div>
@@ -179,15 +178,14 @@ function PortraitImage({
 
 export default function AboutPage() {
   return (
-    <div className="pb-16">
+    <div className="overflow-x-hidden pb-16">
       {/* Hero Banner */}
       <section className="relative overflow-hidden bg-gradient-to-br from-ink-900 via-brand-700 to-brand-600 text-white">
-        <div className="pointer-events-none absolute -right-24 -top-24 h-80 w-80 rounded-full bg-gold-500/20 blur-3xl" />
-        <div className="relative mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8 lg:py-18">
+        <div className="relative mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8 lg:py-16">
           <div className="max-w-3xl">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3.5 py-1 text-xs font-semibold text-gold-100 ring-1 ring-white/20">
               <Sparkles className="h-3.5 w-3.5 text-gold-500" />
-              Where Local Roots Meet Digital Routes
+              All-India Local Business Marketplace
             </span>
 
             <h1 className="mt-4 text-3xl font-extrabold leading-tight tracking-tight sm:text-5xl">
@@ -197,8 +195,8 @@ export default function AboutPage() {
               मिट्टी से बाज़ार तक, हुनर से पहचान!
             </p>
             <p className="mt-3 inline-flex items-center gap-2 rounded-xl bg-white/10 px-3.5 py-1.5 text-xs font-semibold text-white ring-1 ring-white/20 sm:text-sm">
-              <Building2 className="h-4 w-4 text-gold-500" />
-              An initiative of K. J. Somaiya College of Arts, Commerce and Science, Kopargaon.
+              <Building2 className="h-4 w-4 shrink-0 text-gold-500" />
+              <span>An initiative of K. J. Somaiya College of Arts, Commerce and Science.</span>
             </p>
 
             <div className="mt-6 flex flex-wrap gap-3">
@@ -214,42 +212,40 @@ export default function AboutPage() {
                 className="inline-flex items-center gap-2 rounded-xl bg-white/15 px-5 py-2.5 text-sm font-semibold text-white ring-1 ring-white/25 transition hover:bg-white/25"
               >
                 <Store className="h-4 w-4" />
-                Join as Local Seller
+                Become a Seller
               </Link>
             </div>
           </div>
         </div>
       </section>
 
-      <div className="mx-auto max-w-7xl space-y-14 px-4 pt-12 sm:px-6 lg:px-8">
+      <div className="mx-auto max-w-7xl space-y-12 px-4 pt-10 sm:px-6 lg:px-8">
         {/* ABOUT US Section */}
-        <section className="grid items-center gap-8 rounded-3xl border border-slate-200 bg-surface p-6 shadow-sm sm:p-8 lg:grid-cols-3">
-          <div className="flex flex-col items-center justify-center rounded-2xl bg-gradient-to-br from-brand-50 to-gold-50 p-8 text-center">
+        <section className="grid items-center gap-6 rounded-3xl border border-slate-200 bg-surface p-5 shadow-sm sm:p-8 lg:grid-cols-3">
+          <div className="flex flex-col items-center justify-center rounded-2xl bg-gradient-to-br from-brand-50 to-gold-50 p-6 text-center sm:p-8">
             <MittiMartLogo size="lg" showText showTagline />
-            <p className="mt-4 inline-flex items-center gap-1.5 text-xs font-bold text-brand-700">
-              <MapPin className="h-3.5 w-3.5 text-gold-600" />
-              Kopargaon Taluka, Maharashtra
-            </p>
+            <p className="mt-3 text-xs font-bold text-brand-700">Selling Across India</p>
           </div>
 
-          <div className="space-y-4 lg:col-span-2">
+          <div className="space-y-3 lg:col-span-2">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-50 px-3 py-1 text-xs font-bold uppercase tracking-wider text-brand-700">
               <HeartHandshake className="h-3.5 w-3.5" />
               ABOUT US
             </span>
-            <h2 className="text-2xl font-extrabold text-ink-900 sm:text-3xl">
-              Connecting Local Artisans &amp; Small Businesses with Digital Opportunities
+            <h2 className="text-xl font-extrabold text-ink-900 sm:text-3xl">
+              Helping Local Businesses Reach Customers Across India
             </h2>
             <p className="text-sm leading-relaxed text-ink-600 sm:text-base">
               Mitti Mart is a digital marketplace connecting local artisans, farmers, traditional
-              craftsmen and small businesses of Kopargaon Taluka with digital opportunities. Inspired
-              by Vocal for Local, we aim to promote indigenous products, empower local
-              entrepreneurs and bring traditional skills to the digital world.
+              craftsmen and small businesses across India with digital opportunities. Inspired by
+              Vocal for Local, we aim to promote indigenous products, empower local entrepreneurs
+              who cannot easily come onto big online platforms, and bring traditional skills to the
+              digital world.
             </p>
           </div>
         </section>
 
-        {/* Sections 1, 2, Trustee & 3: Legacy, Principal's Desk, Trustee & Ideator */}
+        {/* Sections 1, 2, Trustee & 3 */}
         <section className="space-y-6">
           <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
             {LEADERSHIP_PROFILES.map((person, index) => {
@@ -307,9 +303,6 @@ export default function AboutPage() {
               <Users className="h-3.5 w-3.5" />
               4. OUR TEAM
             </span>
-            <h2 className="mt-2 text-2xl font-extrabold text-ink-900 sm:text-3xl">
-              The People Building MITTI MART
-            </h2>
           </div>
 
           <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
@@ -347,25 +340,25 @@ export default function AboutPage() {
 
         {/* OUR VISION & OUR MISSION */}
         <section className="grid gap-6 md:grid-cols-2">
-          <div className="rounded-3xl border border-brand-200 bg-brand-50/60 p-7 shadow-sm">
+          <div className="rounded-3xl border border-brand-200 bg-brand-50/60 p-6 shadow-sm sm:p-7">
             <div className="inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-brand-600 text-white">
               <Eye className="h-5 w-5" />
             </div>
             <h2 className="mt-4 text-xl font-extrabold text-ink-900">OUR VISION</h2>
             <p className="mt-2 text-sm leading-relaxed text-ink-600 sm:text-base">
-              To empower local entrepreneurs, preserve traditional craftsmanship and create digital
-              opportunities for rural communities.
+              To empower local entrepreneurs across India, preserve traditional craftsmanship and
+              create digital opportunities for local communities.
             </p>
           </div>
 
-          <div className="rounded-3xl border border-gold-500/30 bg-gold-50/70 p-7 shadow-sm">
+          <div className="rounded-3xl border border-gold-500/30 bg-gold-50/70 p-6 shadow-sm sm:p-7">
             <div className="inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-gold-500 text-ink-900">
               <Target className="h-5 w-5" />
             </div>
             <h2 className="mt-4 text-xl font-extrabold text-ink-900">OUR MISSION</h2>
             <p className="mt-2 text-sm leading-relaxed text-ink-600 sm:text-base">
               To connect local talent with technology, promote Vocal for Local and encourage
-              sustainable entrepreneurship.
+              sustainable entrepreneurship across India.
             </p>
           </div>
         </section>

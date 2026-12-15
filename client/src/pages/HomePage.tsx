@@ -9,7 +9,6 @@ import {
   Phone,
   Search,
   ShoppingBag,
-  Sparkles,
   Star,
   Store,
   Truck,
@@ -29,7 +28,6 @@ interface SellerDisplay {
   supportsPickup: boolean;
   distanceKm?: number | null;
   imageUrl?: string | null;
-  description?: string | null;
   itemCount: number;
 }
 
@@ -48,7 +46,6 @@ export default function HomePage() {
 
   const isDevanagari = i18n.language?.startsWith('hi') || i18n.language?.startsWith('mr');
 
-  // Load 8 business categories once
   useEffect(() => {
     let active = true;
     api
@@ -62,7 +59,6 @@ export default function HomePage() {
     };
   }, []);
 
-  // Load sellers & products whenever business tab changes
   useEffect(() => {
     let active = true;
 
@@ -97,7 +93,6 @@ export default function HomePage() {
               supportsPickup: s.supportsPickup,
               distanceKm: s.distanceKm,
               imageUrl: s.imageUrl,
-              description: s.description,
               itemCount: s._count?.products ?? 0,
             }))
           );
@@ -110,7 +105,6 @@ export default function HomePage() {
           const catProducts = prodRes.data.products || [];
           setProducts(catProducts.slice(0, 8));
 
-          // Extract unique sellers who listed products in this business category
           const sellerMap = new Map<string, SellerDisplay>();
           for (const prod of catProducts) {
             if (!prod.shop) continue;
@@ -160,22 +154,19 @@ export default function HomePage() {
 
   return (
     <div className="pb-14">
-      {/* Hero Banner */}
-      <section className="relative overflow-hidden bg-gradient-to-br from-ink-900 via-brand-700 to-brand-600 text-white">
-        <div className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-gold-500/20 blur-3xl" />
-        <div className="relative mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8 lg:py-16">
+      {/* Flipkart-Style Marketplace Banner */}
+      <section className="relative overflow-hidden bg-gradient-to-r from-brand-700 via-brand-600 to-ink-900 text-white">
+        <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 lg:py-14">
           <div className="max-w-3xl">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3.5 py-1 text-xs font-semibold text-gold-100 ring-1 ring-white/20">
-              <Sparkles className="h-3.5 w-3.5 text-gold-500" />
-              {t('hero.badge')}
-            </span>
-            <h1 className="mt-4 text-3xl font-extrabold leading-tight tracking-tight sm:text-5xl">
+            <h1 className="text-2xl font-extrabold leading-tight tracking-tight sm:text-4xl">
               {t('hero.title')}
             </h1>
-            <p className="mt-3 max-w-2xl text-sm text-brand-100 sm:text-base">
-              {t('hero.subtitle')}
+            <p className="mt-2.5 max-w-2xl text-sm text-brand-100 sm:text-base">
+              Shop directly from local artisans, weavers, farmers, and neighborhood businesses that
+              bring authentic handcrafted products straight to you.
             </p>
 
+            {/* Search Bar */}
             <form onSubmit={handleSearch} className="mt-6 flex flex-col gap-2.5 sm:flex-row">
               <div className="relative flex-1">
                 <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -184,12 +175,12 @@ export default function HomePage() {
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder={t('common.searchPlaceholder')}
-                  className="w-full rounded-2xl border border-white/20 bg-white py-3.5 pl-11 pr-4 text-sm text-ink-900 shadow-lg placeholder:text-slate-400 focus:border-gold-500 focus:outline-none"
+                  className="w-full rounded-xl border border-white/20 bg-white py-3 pl-11 pr-4 text-sm text-ink-900 shadow-md placeholder:text-slate-400 focus:border-gold-500 focus:outline-none"
                 />
               </div>
               <button
                 type="submit"
-                className="inline-flex items-center justify-center gap-2 rounded-2xl bg-gold-500 px-6 py-3.5 text-sm font-bold text-ink-900 shadow-lg transition hover:bg-gold-600 hover:text-white"
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-gold-500 px-6 py-3 text-sm font-extrabold text-ink-900 shadow-md transition hover:bg-gold-600 hover:text-white"
               >
                 <Search className="h-4 w-4" />
                 {t('nav.explore')}
@@ -199,34 +190,29 @@ export default function HomePage() {
         </div>
       </section>
 
-      <div className="mx-auto max-w-7xl space-y-10 px-4 pt-8 sm:px-6 lg:px-8">
-        {/* Business Category Tabs (Direct Seller Discovery) */}
+      <div className="mx-auto max-w-7xl space-y-10 px-4 pt-7 sm:px-6 lg:px-8">
+        {/* Business Category Tabs */}
         <section>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-xl font-extrabold text-ink-900 sm:text-2xl">
-                Browse by Business Category
-              </h2>
-              <p className="text-xs text-ink-600">
-                Select any business tab to view all local sellers in that category
-              </p>
-            </div>
+          <div className="flex items-center justify-between">
+            <h2 className="text-lg font-extrabold text-ink-900 sm:text-xl">
+              Shop by Local Business Category
+            </h2>
             <Link
               to="/explore"
-              className="inline-flex items-center gap-1 text-sm font-semibold text-brand-600 hover:text-brand-700"
+              className="inline-flex items-center gap-1 text-xs font-bold text-brand-600 hover:text-brand-700 sm:text-sm"
             >
               Explore All <ArrowRight className="h-4 w-4" />
             </Link>
           </div>
 
-          <div className="mt-4 flex gap-2.5 overflow-x-auto pb-2">
+          <div className="mt-3.5 flex gap-2.5 overflow-x-auto pb-2">
             <button
               type="button"
               onClick={() => setActiveCategory('all')}
-              className={`inline-flex shrink-0 items-center gap-2 rounded-2xl border px-4 py-2.5 text-sm font-bold transition ${
+              className={`inline-flex shrink-0 items-center gap-2 rounded-xl border px-4 py-2 text-sm font-bold transition ${
                 activeCategory === 'all'
                   ? 'border-brand-600 bg-brand-600 text-white shadow-sm'
-                  : 'border-slate-200 bg-surface text-ink-900 hover:border-brand-500 hover:bg-brand-50/40'
+                  : 'border-slate-200 bg-surface text-ink-900 hover:border-brand-500'
               }`}
             >
               <span>🏪</span>
@@ -240,10 +226,10 @@ export default function HomePage() {
                   key={cat.id}
                   type="button"
                   onClick={() => setActiveCategory(cat.slug)}
-                  className={`inline-flex shrink-0 items-center gap-2 rounded-2xl border px-4 py-2.5 text-sm font-bold transition ${
+                  className={`inline-flex shrink-0 items-center gap-2 rounded-xl border px-4 py-2 text-sm font-bold transition ${
                     isActive
                       ? 'border-brand-600 bg-brand-600 text-white shadow-sm'
-                      : 'border-slate-200 bg-surface text-ink-900 hover:border-brand-500 hover:bg-brand-50/40'
+                      : 'border-slate-200 bg-surface text-ink-900 hover:border-brand-500'
                   }`}
                 >
                   <span>{cat.icon || '🏺'}</span>
@@ -257,14 +243,14 @@ export default function HomePage() {
         {/* Sellers List for Selected Business Tab */}
         <section>
           <div className="flex items-center justify-between">
-            <h2 className="text-xl font-extrabold text-ink-900 sm:text-2xl">
+            <h2 className="text-lg font-extrabold text-ink-900 sm:text-xl">
               {activeBusinessTitle}{' '}
-              <span className="text-base font-semibold text-brand-600">({sellers.length})</span>
+              <span className="text-sm font-semibold text-brand-600">({sellers.length})</span>
             </h2>
             {activeCategory !== 'all' && (
               <Link
                 to={`/explore?category=${encodeURIComponent(activeCategory)}`}
-                className="inline-flex items-center gap-1 text-sm font-semibold text-brand-600 hover:text-brand-700"
+                className="inline-flex items-center gap-1 text-xs font-bold text-brand-600 hover:text-brand-700 sm:text-sm"
               >
                 Filter More <ArrowRight className="h-4 w-4" />
               </Link>
@@ -274,7 +260,10 @@ export default function HomePage() {
           {loading ? (
             <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {Array.from({ length: 3 }).map((_, idx) => (
-                <div key={idx} className="h-44 animate-pulse rounded-2xl border border-slate-200 bg-slate-100" />
+                <div
+                  key={idx}
+                  className="h-40 animate-pulse rounded-2xl border border-slate-200 bg-slate-100"
+                />
               ))}
             </div>
           ) : sellers.length === 0 ? (
@@ -287,7 +276,7 @@ export default function HomePage() {
                 className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-gold-500 px-4 py-2 text-xs font-bold text-ink-900 hover:bg-gold-600 hover:text-white"
               >
                 <Store className="h-3.5 w-3.5" />
-                Be the First Seller Here
+                Become a Seller
               </Link>
             </div>
           ) : (
@@ -295,13 +284,17 @@ export default function HomePage() {
               {sellers.map((shop) => (
                 <div
                   key={shop.id}
-                  className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-surface p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-brand-500 hover:shadow-md"
+                  className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-surface p-5 shadow-sm transition hover:border-brand-500 hover:shadow-md"
                 >
                   <div>
                     <div className="flex items-start gap-3">
                       <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-brand-50 text-brand-700">
                         {shop.imageUrl ? (
-                          <img src={shop.imageUrl} alt={shop.name} className="h-full w-full object-cover" />
+                          <img
+                            src={shop.imageUrl}
+                            alt={shop.name}
+                            className="h-full w-full object-cover"
+                          />
                         ) : (
                           <Store className="h-6 w-6" />
                         )}
@@ -309,7 +302,9 @@ export default function HomePage() {
                       <div className="min-w-0 flex-1">
                         <h3 className="flex items-center gap-1 truncate text-base font-bold text-ink-900">
                           {shop.name}
-                          {shop.isVerified && <BadgeCheck className="h-4 w-4 shrink-0 text-brand-600" />}
+                          {shop.isVerified && (
+                            <BadgeCheck className="h-4 w-4 shrink-0 text-brand-600" />
+                          )}
                         </h3>
                         <p className="mt-0.5 flex items-center gap-1 text-xs text-ink-600">
                           <MapPin className="h-3.5 w-3.5 text-gold-600" />
@@ -363,18 +358,18 @@ export default function HomePage() {
           )}
         </section>
 
-        {/* Products in Selected Business Tab */}
+        {/* Products Grid */}
         {products.length > 0 && (
           <section>
             <div className="flex items-center justify-between">
-              <h2 className="text-xl font-extrabold text-ink-900 sm:text-2xl">
+              <h2 className="text-lg font-extrabold text-ink-900 sm:text-xl">
                 {selectedCatObj
                   ? `${isDevanagari ? selectedCatObj.nameHi : selectedCatObj.nameEn} Products`
                   : t('common.featuredProducts')}
               </h2>
               <Link
                 to={activeCategory === 'all' ? '/explore' : `/explore?category=${activeCategory}`}
-                className="inline-flex items-center gap-1 text-sm font-semibold text-brand-600 hover:text-brand-700"
+                className="inline-flex items-center gap-1 text-xs font-bold text-brand-600 hover:text-brand-700 sm:text-sm"
               >
                 See More <ArrowRight className="h-4 w-4" />
               </Link>
@@ -389,9 +384,16 @@ export default function HomePage() {
                     key={product.id}
                     className="flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-surface shadow-sm transition hover:border-brand-500 hover:shadow-md"
                   >
-                    <Link to={`/shop/${product.shop?.slug || product.shopId}`} className="relative block h-44 bg-slate-100">
+                    <Link
+                      to={`/shop/${product.shop?.slug || product.shopId}`}
+                      className="relative block h-44 bg-slate-100"
+                    >
                       {product.imageUrl ? (
-                        <img src={product.imageUrl} alt={product.name} className="h-full w-full object-cover" />
+                        <img
+                          src={product.imageUrl}
+                          alt={product.name}
+                          className="h-full w-full object-cover"
+                        />
                       ) : (
                         <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-brand-50 to-gold-50 text-4xl">
                           {product.category?.icon || '🏺'}
@@ -403,7 +405,9 @@ export default function HomePage() {
                       <div>
                         <div className="flex items-center justify-between gap-2">
                           <span className="truncate text-[11px] font-semibold uppercase text-brand-600">
-                            {isDevanagari ? product.category?.nameHi || product.category?.nameEn : product.category?.nameEn}
+                            {isDevanagari
+                              ? product.category?.nameHi || product.category?.nameEn
+                              : product.category?.nameEn}
                           </span>
                           {product.avgRating ? (
                             <span className="inline-flex items-center gap-0.5 text-xs font-bold text-gold-600">
@@ -412,7 +416,9 @@ export default function HomePage() {
                             </span>
                           ) : null}
                         </div>
-                        <h3 className="mt-1 line-clamp-1 text-sm font-bold text-ink-900">{product.name}</h3>
+                        <h3 className="mt-1 line-clamp-1 text-sm font-bold text-ink-900">
+                          {product.name}
+                        </h3>
                         <p className="mt-0.5 truncate text-xs text-ink-600">
                           {product.shop?.name} • {product.unit}
                         </p>
@@ -420,9 +426,13 @@ export default function HomePage() {
 
                       <div className="mt-4">
                         <div className="flex items-baseline gap-2">
-                          <span className="text-lg font-extrabold text-ink-900">₹{product.price}</span>
+                          <span className="text-lg font-extrabold text-ink-900">
+                            ₹{product.price}
+                          </span>
                           {product.mrp && product.mrp > product.price && (
-                            <span className="text-xs text-slate-400 line-through">₹{product.mrp}</span>
+                            <span className="text-xs text-slate-400 line-through">
+                              ₹{product.mrp}
+                            </span>
                           )}
                         </div>
                         <button
@@ -438,7 +448,11 @@ export default function HomePage() {
                           }`}
                         >
                           <ShoppingBag className="h-3.5 w-3.5" />
-                          {outOfStock ? 'Out of Stock' : qtyInCart > 0 ? `In Cart (${qtyInCart}) + Add` : t('common.addToCart')}
+                          {outOfStock
+                            ? 'Out of Stock'
+                            : qtyInCart > 0
+                              ? `In Cart (${qtyInCart}) + Add`
+                              : t('common.addToCart')}
                         </button>
                       </div>
                     </div>
