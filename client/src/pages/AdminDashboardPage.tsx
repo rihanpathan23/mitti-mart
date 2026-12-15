@@ -1,14 +1,16 @@
-import { useCallback, useEffect, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   BadgeCheck,
   Package,
+  Plus,
   ShieldCheck,
   ShoppingBag,
   Store,
+  Trash2,
   Users,
 } from 'lucide-react';
-import { api, Order, Shop } from '../lib/api';
+import { api, Category, Order, Shop } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 
 interface AdminOverviewData {
@@ -29,20 +31,39 @@ interface AdminOverviewData {
   >;
 }
 
+function toSlug(input: string): string {
+  return input
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
 export default function AdminDashboardPage() {
   const { user, isAuthenticated, loading: authLoading } = useAuth();
   const isAdmin = user?.role === 'ADMIN';
 
   const [data, setData] = useState<AdminOverviewData | null>(null);
+  const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
   const [updatingShopId, setUpdatingShopId] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
 
+  // New tab / category form state
+  const [tabLabel, setTabLabel] = useState('');
+  const [tabLabelHi, setTabLabelHi] = useState('');
+  const [tabIcon, setTabIcon] = useState('🏷️');
+  const [savingTab, setSavingTab] = useState(false);
+
   const loadOverview = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await api.get<AdminOverviewData>('/orders/admin/overview');
-      setData(res.data);
+      const [overviewRes, catRes] = await Promise.all([
+        api.get<AdminOverviewData>('/orders/admin/overview'),
+        api.get<{ categories: Category[] }>('/shops/categories'),
+      ]);
+      setData(overviewRes.data);
+      setCategories(catRes.data.categories || []);
     } catch (err) {
       setNotice(err instanceof Error ? err.message : 'Failed to load admin overview.');
     } finally {
@@ -72,6 +93,44 @@ export default function AdminDashboardPage() {
       setNotice(err instanceof Error ? err.message : 'Failed to update shop.');
     } finally {
       setUpdatingShopId(null);
+    }
+  };
+
+  const handleAddTab = async (e: FormEvent) => {
+    e.preventDefault();
+    const cleanName = tabLabel.trim();
+    if (!cleanName) return;
+
+    setSavingTab(true);
+    setNotice('');
+    try {
+      const slug = toSlug(cleanName) || `tab-${Date.now()}`;
+      await api.post('/shops/categories', {
+        nameEn: cleanName,
+        nameHi: tabLabelHi.trim() || cleanName,
+        slug,
+        icon: tabIcon.trim() || '🏷️',
+      });
+      setTabLabel('');
+      setTabLabelHi('');
+      setTabIcon('🏷️');
+      await loadOverview();
+      setNotice(`Added "${cleanName}" tab.`);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Failed to add tab.');
+    } finally {
+      setSavingTab(false);
+    }
+  };
+
+  const handleDeleteTab = async (cat: Category) => {
+    setNotice('');
+    try {
+      await api.delete(`/shops/categories/${cat.id}`);
+      await loadOverview();
+      setNotice(`Removed "${cat.nameEn}" tab.`);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Failed to remove tab.');
     }
   };
 
@@ -120,7 +179,7 @@ export default function AdminDashboardPage() {
         </span>
         <h1 className="mt-2 text-2xl font-extrabold sm:text-3xl">MITTI MART Admin Overview</h1>
         <p className="mt-1 text-xs text-brand-100 sm:text-sm">
-          Verify local shops, monitor orders, and track marketplace growth
+          Manage business tabs, verify local shops, and monitor orders
         </p>
       </div>
 
@@ -168,14 +227,67 @@ export default function AdminDashboardPage() {
               <Users className="h-4 w-4 text-brand-600" />
             </div>
             <p className="mt-2 text-2xl font-extrabold text-ink-900">{stats.totalUsers}</p>
-            <p className="mt-1 text-[11px] text-ink-600">Customers & artisans</p>
+            <p className="mt-1 text-[11px] text-ink-600">Customers &amp; artisans</p>
           </div>
         </div>
       )}
 
-      {/* Shops Verification Table / Cards */}
+      {/* Manage Business Tabs */}
       <section className="mt-8 rounded-2xl border border-slate-200 bg-surface p-6 shadow-sm">
-        <h2 className="text-lg font-extrabold text-ink-900">Shops Moderation ({data?.shops.length ?? 0})</h2>
+        <h2 className="text-lg font-extrabold text-ink-900">Manage Business Tabs</h2>
+
+        <form onSubmit={handleAddTab} className="mt-4 grid gap-3 sm:grid-cols-4">
+          <input
+            type="text"
+            required
+            value={tabLabel}
+            onChange={(e) => setTabLabel(e.target.value)}
+            placeholder="New tab name (e.g. Copper Pots)"
+            className="rounded-xl border border-slate-200 px-3.5 py-2 text-sm focus:border-brand-500 focus:outline-none sm:col-span-2"
+          />
+          <input
+            type="text"
+            value={tabIcon}
+            onChange={(e) => setTabIcon(e.target.value)}
+            placeholder="Icon (e.g. 🏺)"
+            className="rounded-xl border border-slate-200 px-3.5 py-2 text-sm focus:border-brand-500 focus:outline-none"
+          />
+          <button
+            type="submit"
+            disabled={savingTab}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-brand-600 px-4 py-2 text-xs font-bold text-white hover:bg-brand-700 disabled:opacity-60"
+          >
+            <Plus className="h-4 w-4" />
+            {savingTab ? 'Adding...' : 'Add Tab'}
+          </button>
+        </form>
+
+        <div className="mt-4 flex flex-wrap gap-2">
+          {categories.map((cat) => (
+            <div
+              key={cat.id}
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-ink-900"
+            >
+              <span>{cat.icon || '🏷️'}</span>
+              <span>{cat.nameEn}</span>
+              <button
+                type="button"
+                onClick={() => void handleDeleteTab(cat)}
+                className="rounded-md p-0.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                aria-label={`Remove ${cat.nameEn}`}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Shops Verification */}
+      <section className="mt-8 rounded-2xl border border-slate-200 bg-surface p-6 shadow-sm">
+        <h2 className="text-lg font-extrabold text-ink-900">
+          Shops Moderation ({data?.shops.length ?? 0})
+        </h2>
         <div className="mt-4 divide-y divide-slate-100">
           {(data?.shops || []).map((shop) => {
             const busy = updatingShopId === shop.id;
