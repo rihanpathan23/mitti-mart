@@ -2,37 +2,45 @@ import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   BadgeCheck,
-  Package,
-  Plus,
+  Check,
+  Crown,
+  FolderPlus,
+  PauseCircle,
+  PlayCircle,
   ShieldCheck,
-  ShoppingBag,
-  Store,
   Trash2,
-  Users,
+  UserCheck,
+  UserMinus,
+  X,
 } from 'lucide-react';
-import { api, Category, Order, Shop } from '../lib/api';
+import { api, Category, Order, Shop, User as AuthUser } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 
-interface AdminOverviewData {
-  stats: {
-    totalUsers: number;
-    totalShops: number;
-    pendingShopsCount: number;
-    totalProducts: number;
-    totalOrders: number;
-    totalRevenue: number;
-  };
-  shops: Shop[];
-  recentOrders: Array<
-    Order & {
-      customer?: { id: string; name: string; email: string };
-      _count?: { items: number };
-    }
-  >;
+interface AdminStats {
+  totalUsers: number;
+  totalShops: number;
+  verifiedShopsCount: number;
+  pendingShopsCount: number;
+  totalProducts: number;
+  totalOrders: number;
+  totalRevenue: number;
 }
 
-function toSlug(input: string): string {
-  return input
+type AdminMemberUser = AuthUser & {
+  isMainAdmin?: boolean;
+  adminRequestStatus?: 'NONE' | 'PENDING' | 'APPROVED' | 'REJECTED';
+  adminRequestReason?: string | null;
+};
+
+type AdminOrder = Order & {
+  customer?: {
+    name: string;
+    email?: string;
+  };
+};
+
+function toSlug(value: string): string {
+  return value
     .toLowerCase()
     .trim()
     .replace(/[^a-z0-9]+/g, '-')
@@ -42,95 +50,147 @@ function toSlug(input: string): string {
 export default function AdminDashboardPage() {
   const { user, isAuthenticated, loading: authLoading } = useAuth();
   const isAdmin = user?.role === 'ADMIN';
+  const isMainAdmin = Boolean((user as AdminMemberUser | null)?.isMainAdmin);
 
-  const [data, setData] = useState<AdminOverviewData | null>(null);
+  const [stats, setStats] = useState<AdminStats | null>(null);
+  const [shops, setShops] = useState<Shop[]>([]);
+  const [orders, setOrders] = useState<AdminOrder[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
+
+  // WhatsApp-style Main Admin approval state
+  const [pendingRequests, setPendingRequests] = useState<AdminMemberUser[]>([]);
+  const [adminsList, setAdminsList] = useState<AdminMemberUser[]>([]);
+  const [busyUserId, setBusyUserId] = useState<string | null>(null);
+
+  // New business category form state
+  const [newCatEn, setNewCatEn] = useState('');
+  const [newCatHi, setNewCatHi] = useState('');
+  const [newCatIcon, setNewCatIcon] = useState('🛍️');
+  const [creatingCat, setCreatingCat] = useState(false);
+
   const [loading, setLoading] = useState(true);
-  const [updatingShopId, setUpdatingShopId] = useState<string | null>(null);
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  // New tab / category form state
-  const [tabLabel, setTabLabel] = useState('');
-  const [tabLabelHi, setTabLabelHi] = useState('');
-  const [tabIcon, setTabIcon] = useState('🏷️');
-  const [savingTab, setSavingTab] = useState(false);
-
-  const loadOverview = useCallback(async () => {
+  const loadAdminData = useCallback(async () => {
     setLoading(true);
     try {
-      const [overviewRes, catRes] = await Promise.all([
-        api.get<AdminOverviewData>('/orders/admin/overview'),
+      const [overviewRes, shopsRes, catRes] = await Promise.all([
+        api.get<{ stats: AdminStats; recentOrders: AdminOrder[] }>('/orders/admin/overview'),
+        api.get<{ shops: Shop[] }>('/shops?includeUnverified=true'),
         api.get<{ categories: Category[] }>('/shops/categories'),
       ]);
-      setData(overviewRes.data);
+
+      setStats(overviewRes.data.stats || null);
+      setOrders(overviewRes.data.recentOrders || []);
+      setShops(shopsRes.data.shops || []);
       setCategories(catRes.data.categories || []);
+
+      if (isMainAdmin) {
+        const reqRes = await api.get<{
+          pendingRequests: AdminMemberUser[];
+          admins: AdminMemberUser[];
+        }>('/auth/admin-requests');
+        setPendingRequests(reqRes.data.pendingRequests || []);
+        setAdminsList(reqRes.data.admins || []);
+      }
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : 'Failed to load admin overview.');
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to load admin overview.',
+      });
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [isMainAdmin]);
 
   useEffect(() => {
     if (!authLoading && isAuthenticated && isAdmin) {
-      void loadOverview();
+      void loadAdminData();
     } else if (!authLoading) {
       setLoading(false);
     }
-  }, [authLoading, isAuthenticated, isAdmin, loadOverview]);
+  }, [authLoading, isAuthenticated, isAdmin, loadAdminData]);
+
+  const handleAdminRequestAction = async (
+    targetUserId: string,
+    action: 'APPROVE' | 'REJECT' | 'REVOKE'
+  ) => {
+    setBusyUserId(targetUserId);
+    setNotice(null);
+    try {
+      const res = await api.patch<{ user: AdminMemberUser }>(
+        `/auth/admin-requests/${targetUserId}`,
+        { action }
+      );
+      setNotice({
+        type: 'success',
+        text: res.message || `Action ${action} completed.`,
+      });
+      await loadAdminData();
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to process admin request.',
+      });
+    } finally {
+      setBusyUserId(null);
+    }
+  };
 
   const handleToggleShop = async (
     shop: Shop,
     patch: { isVerified?: boolean; isActive?: boolean }
   ) => {
-    setUpdatingShopId(shop.id);
-    setNotice('');
     try {
-      await api.patch(`/shops/${shop.id}/verify`, patch);
-      await loadOverview();
-      setNotice(`Updated "${shop.name}" status.`);
+      const res = await api.patch<{ shop: Shop }>(`/shops/${shop.id}/verify`, patch);
+      setShops((prev) => prev.map((s) => (s.id === shop.id ? { ...s, ...res.data.shop } : s)));
+      setNotice({ type: 'success', text: `Updated ${shop.name}.` });
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : 'Failed to update shop.');
-    } finally {
-      setUpdatingShopId(null);
-    }
-  };
-
-  const handleAddTab = async (e: FormEvent) => {
-    e.preventDefault();
-    const cleanName = tabLabel.trim();
-    if (!cleanName) return;
-
-    setSavingTab(true);
-    setNotice('');
-    try {
-      const slug = toSlug(cleanName) || `tab-${Date.now()}`;
-      await api.post('/shops/categories', {
-        nameEn: cleanName,
-        nameHi: tabLabelHi.trim() || cleanName,
-        slug,
-        icon: tabIcon.trim() || '🏷️',
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to update shop.',
       });
-      setTabLabel('');
-      setTabLabelHi('');
-      setTabIcon('🏷️');
-      await loadOverview();
-      setNotice(`Added "${cleanName}" tab.`);
-    } catch (err) {
-      setNotice(err instanceof Error ? err.message : 'Failed to add tab.');
-    } finally {
-      setSavingTab(false);
     }
   };
 
-  const handleDeleteTab = async (cat: Category) => {
-    setNotice('');
+  const handleCreateCategory = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!newCatEn.trim()) return;
+
+    setCreatingCat(true);
+    setNotice(null);
+    try {
+      const res = await api.post<{ category: Category }>('/shops/categories', {
+        nameEn: newCatEn.trim(),
+        nameHi: newCatHi.trim() || newCatEn.trim(),
+        slug: toSlug(newCatEn) || `category-${Date.now()}`,
+        icon: newCatIcon.trim() || '🛍️',
+      });
+      setCategories((prev) => [...prev, res.data.category]);
+      setNewCatEn('');
+      setNewCatHi('');
+      setNewCatIcon('🛍️');
+      setNotice({ type: 'success', text: `Added business tab "${res.data.category.nameEn}".` });
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to add category.',
+      });
+    } finally {
+      setCreatingCat(false);
+    }
+  };
+
+  const handleDeleteCategory = async (cat: Category) => {
     try {
       await api.delete(`/shops/categories/${cat.id}`);
-      await loadOverview();
-      setNotice(`Removed "${cat.nameEn}" tab.`);
+      setCategories((prev) => prev.filter((c) => c.id !== cat.id));
+      setNotice({ type: 'success', text: `Removed category "${cat.nameEn}".` });
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : 'Failed to remove tab.');
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to delete category.',
+      });
     }
   };
 
@@ -138,9 +198,9 @@ export default function AdminDashboardPage() {
     return (
       <div className="mx-auto max-w-7xl space-y-4 px-4 py-10 sm:px-6 lg:px-8">
         <div className="h-28 animate-pulse rounded-3xl bg-slate-200" />
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <div key={i} className="h-24 animate-pulse rounded-2xl bg-slate-100" />
+        <div className="grid gap-4 sm:grid-cols-3">
+          {[1, 2, 3].map((n) => (
+            <div key={n} className="h-24 animate-pulse rounded-2xl bg-slate-100" />
           ))}
         </div>
       </div>
@@ -154,111 +214,219 @@ export default function AdminDashboardPage() {
           <ShieldCheck className="mx-auto h-12 w-12 text-brand-600" />
           <h1 className="mt-4 text-xl font-extrabold text-ink-900">Admin Access Restricted</h1>
           <p className="mt-1 text-sm text-ink-600">
-            This control panel is reserved for MITTI MART administrators.
+            This dashboard is available only to approved MITTI MART administrators.
           </p>
           <Link
-            to="/"
-            className="mt-5 inline-flex items-center rounded-xl bg-brand-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-brand-700"
+            to="/login"
+            className="mt-5 inline-flex rounded-xl bg-brand-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-brand-700"
           >
-            Back to Home
+            Sign In
           </Link>
         </div>
       </div>
     );
   }
 
-  const stats = data?.stats;
-
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
       {/* Header */}
       <div className="rounded-3xl bg-gradient-to-r from-ink-900 via-brand-700 to-brand-600 p-6 text-white shadow-md sm:p-8">
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-gold-500/20 px-3 py-1 text-xs font-semibold text-gold-100">
-          <ShieldCheck className="h-3.5 w-3.5 text-gold-500" />
-          Platform Administration
-        </span>
-        <h1 className="mt-2 text-2xl font-extrabold sm:text-3xl">MITTI MART Admin Overview</h1>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-gold-500/20 px-3 py-1 text-xs font-semibold text-gold-100">
+            <ShieldCheck className="h-3.5 w-3.5 text-gold-500" />
+            {isMainAdmin ? 'Main Admin Control Center' : 'Admin Control Center'}
+          </span>
+          {isMainAdmin && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-gold-500 px-2.5 py-0.5 text-[11px] font-extrabold text-ink-900">
+              <Crown className="h-3 w-3" />
+              MAIN ADMIN
+            </span>
+          )}
+        </div>
+        <h1 className="mt-2 text-2xl font-extrabold sm:text-3xl">MITTI MART Admin</h1>
         <p className="mt-1 text-xs text-brand-100 sm:text-sm">
-          Manage business tabs, verify local shops, and monitor orders
+          Manage business tabs, verify shops, monitor orders, and control admin access.
         </p>
       </div>
 
       {notice && (
-        <div className="mt-5 rounded-xl bg-brand-50 px-4 py-3 text-sm font-semibold text-brand-700">
-          {notice}
+        <div
+          className={`mt-5 rounded-xl px-4 py-3 text-sm font-semibold ${
+            notice.type === 'success' ? 'bg-brand-50 text-brand-700' : 'bg-red-50 text-red-600'
+          }`}
+        >
+          {notice.text}
         </div>
       )}
 
       {/* KPI Cards */}
       {stats && (
-        <div className="mt-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-2xl border border-slate-200 bg-surface p-5 shadow-sm">
-            <div className="flex items-center justify-between text-xs font-semibold text-ink-600">
-              <span>Total Revenue</span>
-              <span className="rounded-lg bg-gold-50 p-1.5 font-extrabold text-gold-600">₹</span>
-            </div>
-            <p className="mt-2 text-2xl font-extrabold text-ink-900">₹{stats.totalRevenue}</p>
-            <p className="mt-1 text-[11px] text-ink-600">{stats.totalOrders} total orders</p>
+            <p className="text-xs font-semibold uppercase text-ink-600">Order Volume</p>
+            <p className="mt-1 text-2xl font-extrabold text-brand-700">₹{stats.totalRevenue}</p>
+            <p className="mt-0.5 text-xs text-ink-600">{stats.totalOrders} total orders</p>
           </div>
-
           <div className="rounded-2xl border border-slate-200 bg-surface p-5 shadow-sm">
-            <div className="flex items-center justify-between text-xs font-semibold text-ink-600">
-              <span>Active Shops</span>
-              <Store className="h-4 w-4 text-brand-600" />
-            </div>
-            <p className="mt-2 text-2xl font-extrabold text-ink-900">{stats.totalShops}</p>
-            <p className="mt-1 text-[11px] font-semibold text-gold-600">
-              {stats.pendingShopsCount} pending verification
+            <p className="text-xs font-semibold uppercase text-ink-600">Registered Shops</p>
+            <p className="mt-1 text-2xl font-extrabold text-ink-900">{stats.totalShops}</p>
+            <p className="mt-0.5 text-xs text-ink-600">
+              {stats.verifiedShopsCount} verified • {stats.pendingShopsCount} pending
             </p>
           </div>
-
           <div className="rounded-2xl border border-slate-200 bg-surface p-5 shadow-sm">
-            <div className="flex items-center justify-between text-xs font-semibold text-ink-600">
-              <span>Listed Products</span>
-              <Package className="h-4 w-4 text-brand-600" />
-            </div>
-            <p className="mt-2 text-2xl font-extrabold text-ink-900">{stats.totalProducts}</p>
-            <p className="mt-1 text-[11px] text-ink-600">Across categories</p>
+            <p className="text-xs font-semibold uppercase text-ink-600">Listed Products</p>
+            <p className="mt-1 text-2xl font-extrabold text-ink-900">{stats.totalProducts}</p>
           </div>
-
           <div className="rounded-2xl border border-slate-200 bg-surface p-5 shadow-sm">
-            <div className="flex items-center justify-between text-xs font-semibold text-ink-600">
-              <span>Registered Users</span>
-              <Users className="h-4 w-4 text-brand-600" />
-            </div>
-            <p className="mt-2 text-2xl font-extrabold text-ink-900">{stats.totalUsers}</p>
-            <p className="mt-1 text-[11px] text-ink-600">Customers &amp; artisans</p>
+            <p className="text-xs font-semibold uppercase text-ink-600">Total Users</p>
+            <p className="mt-1 text-2xl font-extrabold text-ink-900">{stats.totalUsers}</p>
           </div>
         </div>
       )}
 
+      {/* WhatsApp-Style Main Admin Requests & Admin Members Panel */}
+      {isMainAdmin && (
+        <section className="mt-8 rounded-2xl border border-gold-500/40 bg-surface p-6 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="flex items-center gap-2 text-lg font-extrabold text-ink-900">
+                <UserCheck className="h-5 w-5 text-brand-600" />
+                Admin Access Requests ({pendingRequests.length})
+              </h2>
+              <p className="text-xs text-ink-600">
+                Approve or reject incoming admin requests and manage active admins.
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-4 space-y-3">
+            {pendingRequests.length === 0 ? (
+              <p className="rounded-xl bg-slate-50 px-4 py-3 text-xs text-ink-600">
+                No pending admin requests right now.
+              </p>
+            ) : (
+              pendingRequests.map((reqUser) => {
+                const isBusy = busyUserId === reqUser.id;
+                return (
+                  <div
+                    key={reqUser.id}
+                    className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div>
+                      <p className="text-sm font-extrabold text-ink-900">{reqUser.name}</p>
+                      <p className="text-xs text-ink-600">
+                        {reqUser.email}
+                        {reqUser.phone ? ` • ${reqUser.phone}` : ''}
+                      </p>
+                      {reqUser.adminRequestReason && (
+                        <p className="mt-1 text-xs font-medium text-brand-700">
+                          Reason: {reqUser.adminRequestReason}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleAdminRequestAction(reqUser.id, 'APPROVE')}
+                        className="inline-flex items-center gap-1 rounded-xl bg-brand-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-brand-700 disabled:opacity-50"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        Approve
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleAdminRequestAction(reqUser.id, 'REJECT')}
+                        className="inline-flex items-center gap-1 rounded-xl bg-red-50 px-3.5 py-2 text-xs font-bold text-red-600 hover:bg-red-100 disabled:opacity-50"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                        Reject
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* Active Admins List */}
+          {adminsList.length > 0 && (
+            <div className="mt-6 border-t border-slate-100 pt-4">
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-ink-600">
+                Active Admins ({adminsList.length})
+              </h3>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {adminsList.map((adm) => (
+                  <div
+                    key={adm.id}
+                    className="flex items-center justify-between rounded-xl border border-slate-200 px-3.5 py-2.5"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-bold text-ink-900">{adm.name}</p>
+                      <p className="truncate text-[11px] text-ink-600">{adm.email}</p>
+                    </div>
+                    {adm.isMainAdmin ? (
+                      <span className="rounded-lg bg-gold-100 px-2 py-0.5 text-[10px] font-extrabold text-ink-900">
+                        Main Admin
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busyUserId === adm.id}
+                        onClick={() => void handleAdminRequestAction(adm.id, 'REVOKE')}
+                        className="inline-flex items-center gap-1 rounded-lg bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-600 hover:bg-red-100 disabled:opacity-50"
+                      >
+                        <UserMinus className="h-3 w-3" />
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Manage Business Tabs */}
       <section className="mt-8 rounded-2xl border border-slate-200 bg-surface p-6 shadow-sm">
-        <h2 className="text-lg font-extrabold text-ink-900">Manage Business Tabs</h2>
+        <h2 className="flex items-center gap-2 text-lg font-extrabold text-ink-900">
+          <FolderPlus className="h-5 w-5 text-brand-600" />
+          Manage Business Tabs
+        </h2>
 
-        <form onSubmit={handleAddTab} className="mt-4 grid gap-3 sm:grid-cols-4">
+        <form onSubmit={handleCreateCategory} className="mt-4 grid gap-3 sm:grid-cols-4">
+          <input
+            type="text"
+            value={newCatIcon}
+            onChange={(e) => setNewCatIcon(e.target.value)}
+            placeholder="Icon (e.g. 🏺)"
+            className="rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+          />
           <input
             type="text"
             required
-            value={tabLabel}
-            onChange={(e) => setTabLabel(e.target.value)}
-            placeholder="New tab name (e.g. Copper Pots)"
-            className="rounded-xl border border-slate-200 px-3.5 py-2 text-sm focus:border-brand-500 focus:outline-none sm:col-span-2"
+            value={newCatEn}
+            onChange={(e) => setNewCatEn(e.target.value)}
+            placeholder="Category Name (English)"
+            className="rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
           />
           <input
             type="text"
-            value={tabIcon}
-            onChange={(e) => setTabIcon(e.target.value)}
-            placeholder="Icon (e.g. 🏺)"
-            className="rounded-xl border border-slate-200 px-3.5 py-2 text-sm focus:border-brand-500 focus:outline-none"
+            value={newCatHi}
+            onChange={(e) => setNewCatHi(e.target.value)}
+            placeholder="Category Name (Hindi, optional)"
+            className="rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
           />
           <button
             type="submit"
-            disabled={savingTab}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-brand-600 px-4 py-2 text-xs font-bold text-white hover:bg-brand-700 disabled:opacity-60"
+            disabled={creatingCat}
+            className="rounded-xl bg-brand-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-brand-700 disabled:opacity-50"
           >
-            <Plus className="h-4 w-4" />
-            {savingTab ? 'Adding...' : 'Add Tab'}
+            {creatingCat ? 'Adding...' : '+ Add Tab'}
           </button>
         </form>
 
@@ -266,15 +434,16 @@ export default function AdminDashboardPage() {
           {categories.map((cat) => (
             <div
               key={cat.id}
-              className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-ink-900"
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-ink-900"
             >
-              <span>{cat.icon || '🏷️'}</span>
-              <span>{cat.nameEn}</span>
+              <span>
+                {cat.icon} {cat.nameEn}
+              </span>
               <button
                 type="button"
-                onClick={() => void handleDeleteTab(cat)}
-                className="rounded-md p-0.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
-                aria-label={`Remove ${cat.nameEn}`}
+                onClick={() => void handleDeleteCategory(cat)}
+                aria-label={`Delete ${cat.nameEn}`}
+                className="text-slate-400 hover:text-red-600"
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
@@ -283,104 +452,93 @@ export default function AdminDashboardPage() {
         </div>
       </section>
 
-      {/* Shops Verification */}
+      {/* Shops Moderation */}
       <section className="mt-8 rounded-2xl border border-slate-200 bg-surface p-6 shadow-sm">
-        <h2 className="text-lg font-extrabold text-ink-900">
-          Shops Moderation ({data?.shops.length ?? 0})
-        </h2>
+        <h2 className="text-lg font-extrabold text-ink-900">Shops ({shops.length})</h2>
         <div className="mt-4 divide-y divide-slate-100">
-          {(data?.shops || []).map((shop) => {
-            const busy = updatingShopId === shop.id;
-            return (
-              <div
-                key={shop.id}
-                className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
-              >
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Link
-                      to={`/shop/${shop.slug}`}
-                      className="text-sm font-extrabold text-ink-900 hover:text-brand-600"
-                    >
-                      {shop.name}
-                    </Link>
-                    {shop.isVerified ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-brand-50 px-2.5 py-0.5 text-[11px] font-bold text-brand-700">
-                        <BadgeCheck className="h-3.5 w-3.5" />
-                        Verified
-                      </span>
-                    ) : (
-                      <span className="rounded-full bg-gold-50 px-2.5 py-0.5 text-[11px] font-bold text-gold-600">
-                        Pending
-                      </span>
-                    )}
-                    {!shop.isActive && (
-                      <span className="rounded-full bg-red-50 px-2.5 py-0.5 text-[11px] font-bold text-red-600">
-                        Paused
-                      </span>
-                    )}
-                  </div>
-                  <p className="mt-0.5 text-xs text-ink-600">
-                    {shop.city} • Owner: {shop.owner?.name || 'Seller'} •{' '}
-                    {shop._count?.products ?? 0} products
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() =>
-                      void handleToggleShop(shop, { isVerified: !shop.isVerified })
-                    }
-                    className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
-                      shop.isVerified
-                        ? 'border border-slate-200 text-ink-600 hover:bg-slate-50'
-                        : 'bg-brand-600 text-white hover:bg-brand-700'
-                    }`}
+          {shops.map((shop) => (
+            <div
+              key={shop.id}
+              className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
+            >
+              <div>
+                <div className="flex items-center gap-2">
+                  <Link
+                    to={`/shop/${shop.slug}`}
+                    className="text-sm font-bold text-ink-900 hover:text-brand-700"
                   >
-                    {shop.isVerified ? 'Unverify' : 'Verify Shop'}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleToggleShop(shop, { isActive: !shop.isActive })}
-                    className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
-                      shop.isActive
-                        ? 'bg-red-50 text-red-600 hover:bg-red-100'
-                        : 'bg-gold-500 text-ink-900 hover:bg-gold-600 hover:text-white'
-                    }`}
-                  >
-                    {shop.isActive ? 'Pause' : 'Activate'}
-                  </button>
+                    {shop.name}
+                  </Link>
+                  {shop.isVerified && <BadgeCheck className="h-4 w-4 text-brand-600" />}
+                  {!shop.isActive && (
+                    <span className="rounded-md bg-red-50 px-2 py-0.5 text-[10px] font-bold text-red-600">
+                      PAUSED
+                    </span>
+                  )}
                 </div>
+                <p className="text-xs text-ink-600">
+                  {shop.city} • {shop.phone}
+                </p>
               </div>
-            );
-          })}
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleToggleShop(shop, { isVerified: !shop.isVerified })}
+                  className={`rounded-xl px-3 py-1.5 text-xs font-bold ${
+                    shop.isVerified
+                      ? 'border border-slate-200 text-ink-600 hover:bg-slate-50'
+                      : 'bg-brand-600 text-white hover:bg-brand-700'
+                  }`}
+                >
+                  {shop.isVerified ? 'Unverify' : 'Verify Shop'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleToggleShop(shop, { isActive: !shop.isActive })}
+                  className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-bold text-ink-900 hover:bg-slate-50"
+                >
+                  {shop.isActive ? (
+                    <>
+                      <PauseCircle className="h-3.5 w-3.5 text-red-500" />
+                      Pause
+                    </>
+                  ) : (
+                    <>
+                      <PlayCircle className="h-3.5 w-3.5 text-brand-600" />
+                      Activate
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          ))}
         </div>
       </section>
 
       {/* Recent Orders */}
       <section className="mt-8 rounded-2xl border border-slate-200 bg-surface p-6 shadow-sm">
-        <h2 className="flex items-center gap-2 text-lg font-extrabold text-ink-900">
-          <ShoppingBag className="h-5 w-5 text-brand-600" />
-          Recent Orders ({data?.recentOrders.length ?? 0})
-        </h2>
+        <h2 className="text-lg font-extrabold text-ink-900">Recent Orders ({orders.length})</h2>
         <div className="mt-4 divide-y divide-slate-100">
-          {(data?.recentOrders || []).map((ord) => (
-            <div
-              key={ord.id}
-              className="flex flex-wrap items-center justify-between gap-2 py-3 text-xs"
-            >
-              <div>
-                <span className="font-extrabold text-brand-700">{ord.orderNumber}</span>{' '}
-                <span className="text-ink-600">
-                  by {ord.customer?.name || 'Customer'} • {ord.fulfillmentType} • {ord.paymentMethod}
-                </span>
+          {orders.length === 0 ? (
+            <p className="py-4 text-xs text-ink-600">No orders placed yet.</p>
+          ) : (
+            orders.map((ord) => (
+              <div
+                key={ord.id}
+                className="flex flex-wrap items-center justify-between gap-2 py-3 text-xs"
+              >
+                <div>
+                  <span className="font-extrabold text-brand-700">{ord.orderNumber}</span>
+                  <span className="ml-2 text-ink-600">
+                    {ord.customer?.name || ord.customerPhone} • {ord.fulfillmentType} •{' '}
+                    {ord.paymentMethod}
+                  </span>
+                </div>
+                <span className="text-sm font-extrabold text-ink-900">₹{ord.totalAmount}</span>
               </div>
-              <span className="text-sm font-extrabold text-ink-900">₹{ord.totalAmount}</span>
-            </div>
-          ))}
+            ))
+          )}
         </div>
       </section>
     </div>
