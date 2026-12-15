@@ -1,11 +1,10 @@
-import express, { Request, Response, NextFunction } from 'express';
+import express, { NextFunction, Request, Response } from 'express';
 import cors from 'cors';
-import rateLimit from 'express-rate-limit';
-import { env } from './config/env';
+import authRoutes from './routes/auth.routes';
 
 const app = express();
 
-const allowedOrigins = env.CLIENT_URL
+const allowedOrigins = (process.env.CLIENT_URL || 'http://localhost:5173')
   .split(',')
   .map((origin) => origin.trim())
   .filter(Boolean);
@@ -15,55 +14,44 @@ app.use(
     origin: (origin, callback) => {
       if (!origin || allowedOrigins.includes(origin)) {
         callback(null, true);
-      } else {
-        callback(new Error('Not allowed by CORS policy'));
+        return;
       }
+      callback(new Error('Not allowed by CORS'));
     },
     credentials: true,
   })
 );
 
-const apiLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 200,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    success: false,
-    message: 'Too many requests from this IP, please try again later.',
-  },
-});
+app.use(express.json({ limit: '2mb' }));
+app.use(express.urlencoded({ extended: true }));
 
-app.use('/api', apiLimiter);
-app.use(express.json({ limit: '1mb' }));
-app.use(express.urlencoded({ extended: true, limit: '1mb' }));
-
-app.get('/health', (_req: Request, res: Response) => {
+// Health Check
+app.get('/api/v1/health', (_req: Request, res: Response) => {
   res.status(200).json({
     success: true,
-    service: 'mitti-mart-api',
-    environment: env.NODE_ENV,
+    service: 'MITTI MART API',
+    status: 'ok',
     timestamp: new Date().toISOString(),
   });
 });
 
+// API v1 Routes
+app.use('/api/v1/auth', authRoutes);
+
+// 404 Handler
 app.use((_req: Request, res: Response) => {
   res.status(404).json({
     success: false,
-    message: 'Requested route not found',
+    message: 'API route not found.',
   });
 });
 
+// Global Error Handler
 app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
-  const statusCode = err.message === 'Not allowed by CORS policy' ? 403 : 500;
-  const message =
-    env.NODE_ENV === 'production' && statusCode === 500
-      ? 'Internal server error'
-      : err.message || 'Internal server error';
-
-  res.status(statusCode).json({
+  console.error('Unhandled server error:', err.message);
+  res.status(500).json({
     success: false,
-    message,
+    message: process.env.NODE_ENV === 'production' ? 'Internal server error.' : err.message,
   });
 });
 
