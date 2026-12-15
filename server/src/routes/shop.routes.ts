@@ -16,6 +16,14 @@ const makeSlug = (text: string): string => {
   return `${base || 'shop'}-${suffix}`;
 };
 
+const toCategorySlug = (text: string): string => {
+  return text
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+};
+
 // GET /api/v1/shops/categories
 router.get('/categories', async (_req: Request, res: Response): Promise<void> => {
   try {
@@ -40,6 +48,123 @@ router.get('/categories', async (_req: Request, res: Response): Promise<void> =>
     });
   }
 });
+
+// POST /api/v1/shops/categories (Create or reuse category)
+router.post(
+  '/categories',
+  requireAuth,
+  async (req: AuthRequest, res: Response): Promise<void> => {
+    try {
+      const { nameEn, nameHi, slug, icon } = req.body as {
+        nameEn?: string;
+        nameHi?: string;
+        slug?: string;
+        icon?: string;
+      };
+
+      const cleanNameEn = nameEn?.trim();
+      if (!cleanNameEn) {
+        res.status(400).json({
+          success: false,
+          message: 'Category name is required.',
+        });
+        return;
+      }
+
+      const normalizedSlug = toCategorySlug(slug || cleanNameEn) || `category-${Date.now()}`;
+
+      const existing = await prisma.category.findFirst({
+        where: {
+          OR: [
+            { slug: normalizedSlug },
+            { nameEn: { equals: cleanNameEn, mode: 'insensitive' } },
+          ],
+        },
+      });
+
+      if (existing) {
+        res.status(200).json({
+          success: true,
+          message: 'Category already exists.',
+          data: { category: existing },
+        });
+        return;
+      }
+
+      const count = await prisma.category.count();
+
+      const category = await prisma.category.create({
+        data: {
+          nameEn: cleanNameEn,
+          nameHi: nameHi?.trim() || cleanNameEn,
+          slug: normalizedSlug,
+          icon: icon?.trim() || '🛍️',
+          sortOrder: count + 1,
+        },
+      });
+
+      res.status(201).json({
+        success: true,
+        message: 'Category created successfully.',
+        data: { category },
+      });
+    } catch (error) {
+      console.error('Create category error:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Failed to create category.',
+      });
+    }
+  }
+);
+
+// DELETE /api/v1/shops/categories/:id (Admin only)
+router.delete(
+  '/categories/:id',
+  requireAuth,
+  requireRole(UserRole.ADMIN),
+  async (req: AuthRequest, res: Response): Promise<void> => {
+    try {
+      const categoryId = String(req.params.id);
+
+      const existing = await prisma.category.findUnique({
+        where: { id: categoryId },
+        include: { _count: { select: { products: true } } },
+      });
+
+      if (!existing) {
+        res.status(404).json({
+          success: false,
+          message: 'Category not found.',
+        });
+        return;
+      }
+
+      if (existing._count.products > 0) {
+        res.status(409).json({
+          success: false,
+          message: 'Cannot delete a category that already has products.',
+        });
+        return;
+      }
+
+      await prisma.category.delete({
+        where: { id: categoryId },
+      });
+
+      res.status(200).json({
+        success: true,
+        message: 'Category deleted successfully.',
+      });
+    } catch (error) {
+      console.error('Delete category error:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Failed to delete category.',
+      });
+    }
+  }
+);
 
 // GET /api/v1/shops/my-shop (Supplier / Admin)
 router.get(
@@ -214,7 +339,7 @@ router.post(
           phone: phone.trim(),
           whatsapp: whatsapp?.trim() || null,
           address: address.trim(),
-          city: city?.trim() || 'Kopargaon',
+          city: city?.trim() || 'India',
           pincode: pincode?.trim() || null,
           latitude: lat,
           longitude: lng,
