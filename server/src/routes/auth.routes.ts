@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-import { UserRole } from '@prisma/client';
+import { AdminRequestStatus, UserRole } from '@prisma/client';
 import { prisma } from '../config/prisma';
 import { AuthPayload, AuthRequest, requireAuth } from '../middleware/auth.middleware';
 
@@ -22,6 +22,9 @@ const safeUserSelect = {
   email: true,
   phone: true,
   role: true,
+  isMainAdmin: true,
+  adminRequestStatus: true,
+  adminRequestReason: true,
   preferredLang: true,
   address: true,
   latitude: true,
@@ -95,7 +98,6 @@ router.post('/register', async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    // Only allow CUSTOMER or SUPPLIER self-registration
     const assignedRole: UserRole =
       role === UserRole.SUPPLIER ? UserRole.SUPPLIER : UserRole.CUSTOMER;
 
@@ -213,6 +215,252 @@ router.post('/login', async (req: Request, res: Response): Promise<void> => {
     });
   }
 });
+
+// POST /api/v1/auth/admin-request
+router.post('/admin-request', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { name, email, password, phone, reason } = req.body as {
+      name?: string;
+      email?: string;
+      password?: string;
+      phone?: string;
+      reason?: string;
+    };
+
+    if (!name?.trim() || !email?.trim() || !password) {
+      res.status(400).json({
+        success: false,
+        message: 'Name, email, and password are required.',
+      });
+      return;
+    }
+
+    if (password.length < 6) {
+      res.status(400).json({
+        success: false,
+        message: 'Password must be at least 6 characters long.',
+      });
+      return;
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+    const passwordHash = await bcrypt.hash(password, 10);
+
+    const existing = await prisma.user.findUnique({
+      where: { email: normalizedEmail },
+    });
+
+    if (existing) {
+      if (existing.role === UserRole.ADMIN) {
+        res.status(409).json({
+          success: false,
+          message: 'This account already has Admin access.',
+        });
+        return;
+      }
+
+      const updated = await prisma.user.update({
+        where: { id: existing.id },
+        data: {
+          name: name.trim(),
+          phone: phone?.trim() || existing.phone,
+          passwordHash,
+          adminRequestStatus: AdminRequestStatus.PENDING,
+          adminRequestReason: reason?.trim() || 'Requested admin access',
+        },
+        select: safeUserSelect,
+      });
+
+      res.status(200).json({
+        success: true,
+        message: 'Admin request sent! Waiting for Main Admin approval.',
+        data: { user: updated },
+      });
+      return;
+    }
+
+    const created = await prisma.user.create({
+      data: {
+        name: name.trim(),
+        email: normalizedEmail,
+        phone: phone?.trim() || null,
+        passwordHash,
+        role: UserRole.CUSTOMER,
+        adminRequestStatus: AdminRequestStatus.PENDING,
+        adminRequestReason: reason?.trim() || 'Requested admin access',
+      },
+      select: safeUserSelect,
+    });
+
+    res.status(201).json({
+      success: true,
+      message: 'Admin request submitted! Waiting for Main Admin approval.',
+      data: { user: created },
+    });
+  } catch (error) {
+    console.error('Admin request error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to submit admin access request.',
+    });
+  }
+});
+
+// GET /api/v1/auth/admin-requests
+router.get('/admin-requests', requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const actor = await prisma.user.findUnique({
+      where: { id: req.user!.userId },
+      select: { id: true, role: true, isMainAdmin: true },
+    });
+
+    if (!actor || actor.role !== UserRole.ADMIN || !actor.isMainAdmin) {
+      res.status(403).json({
+        success: false,
+        message: 'Only Main Admin can view or manage admin requests.',
+      });
+      return;
+    }
+
+    const [pendingRequests, admins] = await Promise.all([
+      prisma.user.findMany({
+        where: { adminRequestStatus: AdminRequestStatus.PENDING },
+        orderBy: { createdAt: 'desc' },
+        select: safeUserSelect,
+      }),
+      prisma.user.findMany({
+        where: { role: UserRole.ADMIN },
+        orderBy: [{ isMainAdmin: 'desc' }, { createdAt: 'asc' }],
+        select: safeUserSelect,
+      }),
+    ]);
+
+    res.status(200).json({
+      success: true,
+      data: { pendingRequests, admins },
+    });
+  } catch (error) {
+    console.error('Fetch admin requests error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to load admin requests.',
+    });
+  }
+});
+
+// PATCH /api/v1/auth/admin-requests/:userId
+router.patch(
+  '/admin-requests/:userId',
+  requireAuth,
+  async (req: AuthRequest, res: Response): Promise<void> => {
+    try {
+      const actor = await prisma.user.findUnique({
+        where: { id: req.user!.userId },
+        select: { id: true, role: true, isMainAdmin: true },
+      });
+
+      if (!actor || actor.role !== UserRole.ADMIN || !actor.isMainAdmin) {
+        res.status(403).json({
+          success: false,
+          message: 'Only Main Admin can approve, reject, or revoke admin access.',
+        });
+        return;
+      }
+
+      const { action } = req.body as { action?: 'APPROVE' | 'REJECT' | 'REVOKE' };
+      const targetUserId = String(req.params.userId);
+
+      if (targetUserId === actor.id) {
+        res.status(400).json({
+          success: false,
+          message: 'Main Admin cannot modify their own main admin status here.',
+        });
+        return;
+      }
+
+      const target = await prisma.user.findUnique({
+        where: { id: targetUserId },
+      });
+
+      if (!target) {
+        res.status(404).json({
+          success: false,
+          message: 'User not found.',
+        });
+        return;
+      }
+
+      if (action === 'APPROVE') {
+        const updated = await prisma.user.update({
+          where: { id: targetUserId },
+          data: {
+            role: UserRole.ADMIN,
+            adminRequestStatus: AdminRequestStatus.APPROVED,
+          },
+          select: safeUserSelect,
+        });
+        res.status(200).json({
+          success: true,
+          message: `${updated.name} approved as Admin.`,
+          data: { user: updated },
+        });
+        return;
+      }
+
+      if (action === 'REJECT') {
+        const updated = await prisma.user.update({
+          where: { id: targetUserId },
+          data: {
+            role: UserRole.CUSTOMER,
+            adminRequestStatus: AdminRequestStatus.REJECTED,
+          },
+          select: safeUserSelect,
+        });
+        res.status(200).json({
+          success: true,
+          message: `Admin request from ${updated.name} rejected.`,
+          data: { user: updated },
+        });
+        return;
+      }
+
+      if (action === 'REVOKE') {
+        if (target.isMainAdmin) {
+          res.status(400).json({
+            success: false,
+            message: 'Main Admin access cannot be revoked.',
+          });
+          return;
+        }
+        const updated = await prisma.user.update({
+          where: { id: targetUserId },
+          data: {
+            role: UserRole.CUSTOMER,
+            adminRequestStatus: AdminRequestStatus.NONE,
+          },
+          select: safeUserSelect,
+        });
+        res.status(200).json({
+          success: true,
+          message: `Admin access revoked for ${updated.name}.`,
+          data: { user: updated },
+        });
+        return;
+      }
+
+      res.status(400).json({
+        success: false,
+        message: 'Invalid action. Use APPROVE, REJECT, or REVOKE.',
+      });
+    } catch (error) {
+      console.error('Update admin request error:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Failed to update admin request.',
+      });
+    }
+  }
+);
 
 // GET /api/v1/auth/me
 router.get('/me', requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
