@@ -9,6 +9,7 @@ import {
   HeartHandshake,
   Lightbulb,
   MapPin,
+  ShieldCheck,
   Sparkles,
   Store,
   Target,
@@ -37,7 +38,7 @@ const LEADERSHIP_PROFILES: PersonProfile[] = [
     title: 'Founder Chairman – Kopargaon Taluka Education Society',
     description:
       'A visionary leader who dedicated his efforts to rural education and social development. His vision laid the foundation of educational opportunities for rural communities and continues to inspire initiatives like Mitti Mart.',
-    imageUrl: '/images/rohamare-dada.jpg',
+    imageUrl: '/images/rohamare-dada.jpeg',
     imageLabel: 'Late Sahakar Maharshi Shri K. B. Rohamare',
     initials: 'KR',
     accent: 'gold',
@@ -49,10 +50,23 @@ const LEADERSHIP_PROFILES: PersonProfile[] = [
     title: 'Principal – K. J. Somaiya College of Arts, Commerce and Science, Kopargaon',
     description:
       "Believes in education beyond classrooms, encouraging innovation, entrepreneurship and practical learning. Mitti Mart reflects the institution's commitment to connecting education with community development.",
-    imageUrl: '/images/principal-vijay-thange.jpg',
+    imageUrl: '/images/principal-vijay-thange.jpeg',
     imageLabel: 'Prof. Dr. Vijay Thange',
     initials: 'VT',
     accent: 'brand',
+  },
+  {
+    id: 'trustee',
+    sectionBadge: 'TRUSTEE – K. J. SOMAIYA COLLEGE',
+    name: 'Sandeep Dada Rohamare',
+    title: 'Trustee – K. J. Somaiya College of Arts, Commerce and Science, Kopargaon',
+    roleLabel: 'Trustee – Kopargaon Taluka Education Society & K. J. Somaiya College',
+    description:
+      'Supporting student innovation, institutional growth, and grassroots community initiatives that empower local talent and rural enterprises around Kopargaon.',
+    imageUrl: '/images/trustee-sandeep-rohamare.jpeg',
+    imageLabel: 'Sandeep Dada Rohamare',
+    initials: 'SR',
+    accent: 'gold',
   },
   {
     id: 'ideator',
@@ -61,10 +75,10 @@ const LEADERSHIP_PROFILES: PersonProfile[] = [
     title: 'Ideator of Mitti Mart',
     description:
       'Conceptualised Mitti Mart with the vision of empowering local entrepreneurs through digital technology and connecting traditional businesses with modern marketplaces.',
-    imageUrl: '/images/ideator-ra-jadhav.jpg',
+    imageUrl: '/images/ideator-ra-jadhav.jpeg',
     imageLabel: 'Prof. Dr. R. A. Jadhav',
     initials: 'RJ',
-    accent: 'gold',
+    accent: 'brand',
   },
 ];
 
@@ -76,7 +90,7 @@ const TEAM_MEMBERS: PersonProfile[] = [
     roleLabel: 'Communication, Capacity Building and Community Engagement.',
     description:
       'Supports vendor interaction, communication, training and coordination between students and local entrepreneurs.',
-    imageUrl: '/images/team-neha-gurave.jpg',
+    imageUrl: '/images/team-neha-gurave.jpeg',
     imageLabel: 'Prof. Neha Gurave',
     initials: 'NG',
     accent: 'brand',
@@ -88,7 +102,7 @@ const TEAM_MEMBERS: PersonProfile[] = [
     roleLabel: 'Business Development and Marketplace Coordination.',
     description:
       'Contributes to marketplace planning, vendor engagement, product categorisation and business coordination.',
-    imageUrl: '/images/team-vd-somase.jpg',
+    imageUrl: '/images/team-vd-somase.jpeg',
     imageLabel: 'Prof. V. D. Somase',
     initials: 'VS',
     accent: 'gold',
@@ -100,7 +114,7 @@ const TEAM_MEMBERS: PersonProfile[] = [
     roleLabel: 'Technical Support and Digital Integration.',
     description:
       'Provides technical guidance and supports website coordination, digital integration and platform development.',
-    imageUrl: '/images/team-oa-dhanwate.jpg',
+    imageUrl: '/images/team-oa-dhanwate.jpeg',
     imageLabel: 'Prof. O. A. Dhanwate',
     initials: 'OD',
     accent: 'brand',
@@ -112,7 +126,7 @@ const TEAM_MEMBERS: PersonProfile[] = [
     roleLabel: 'Website Developer and Technical Implementation.',
     description:
       'Responsible for website development, user interface implementation, backend integration and transforming the Mitti Mart concept into a functional digital marketplace.',
-    imageUrl: '/images/team-rihan-pathan.jpg',
+    imageUrl: '/images/team-rihan-pathan.jpeg',
     imageLabel: 'Rihan Pathan',
     initials: 'RP',
     accent: 'gold',
@@ -235,20 +249,27 @@ export default function AboutPage() {
           </div>
         </section>
 
-        {/* Sections 1, 2 & 3: Legacy, Principal's Desk & Ideator */}
+        {/* Sections 1, 2, Trustee & 3: Legacy, Principal's Desk, Trustee & Ideator */}
         <section className="space-y-6">
-          <div className="grid gap-6 lg:grid-cols-3">
+          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
             {LEADERSHIP_PROFILES.map((person, index) => {
-              const BadgeIcon = index === 0 ? Award : index === 1 ? GraduationCap : Lightbulb;
+              const BadgeIcon =
+                index === 0
+                  ? Award
+                  : index === 1
+                    ? GraduationCap
+                    : index === 2
+                      ? ShieldCheck
+                      : Lightbulb;
               return (
                 <article
                   key={person.id}
                   className="flex flex-col overflow-hidden rounded-3xl border border-slate-200 bg-surface shadow-sm transition hover:-translate-y-1 hover:border-brand-500 hover:shadow-md"
                 >
-                  <div className="border-b border-slate-100 bg-slate-50/90 px-5 py-3">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-extrabold tracking-wide text-brand-700">
-                      <BadgeIcon className="h-3.5 w-3.5 text-gold-600" />
-                      {person.sectionBadge}
+                  <div className="border-b border-slate-100 bg-slate-50/90 px-4 py-3">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold tracking-wide text-brand-700">
+                      <BadgeIcon className="h-3.5 w-3.5 shrink-0 text-gold-600" />
+                      <span className="truncate">{person.sectionBadge}</span>
                     </span>
                   </div>
 
@@ -259,10 +280,17 @@ export default function AboutPage() {
                     accent={person.accent}
                   />
 
-                  <div className="flex flex-1 flex-col p-6">
-                    <h3 className="text-lg font-extrabold text-ink-900">{person.name}</h3>
+                  <div className="flex flex-1 flex-col p-5">
+                    <h3 className="text-base font-extrabold text-ink-900">{person.name}</h3>
                     <p className="mt-1 text-xs font-bold italic text-brand-600">{person.title}</p>
-                    <p className="mt-3 text-sm leading-relaxed text-ink-600">
+
+                    {person.roleLabel && (
+                      <div className="mt-2.5 rounded-xl bg-gold-50/80 px-3 py-1.5 text-[11px] font-semibold text-ink-900">
+                        {person.roleLabel}
+                      </div>
+                    )}
+
+                    <p className="mt-3 text-xs leading-relaxed text-ink-600">
                       {person.description}
                     </p>
                   </div>
