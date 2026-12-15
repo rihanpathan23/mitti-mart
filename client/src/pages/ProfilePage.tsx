@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
+  AlertTriangle,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -14,6 +15,7 @@ import {
   Save,
   Store,
   UserCircle2,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { changeAppLanguage, SUPPORTED_LANGUAGES, SupportedLangCode } from '../i18n';
@@ -22,7 +24,7 @@ const FLIPKART_SELLER_STEPS = [
   'Zero middlemen commission — keep 100% of your local product earnings',
   'Set up your local shop name, phone/WhatsApp, pickup & delivery options',
   'List handcrafted, organic, or neighborhood products in minutes',
-  'Receive direct orders and grow local business across Kopargaon & beyond',
+  'Receive direct orders and grow local business across India',
 ];
 
 export default function ProfilePage() {
@@ -36,6 +38,7 @@ export default function ProfilePage() {
 
   const [langDropdownOpen, setLangDropdownOpen] = useState(false);
   const [langSavedToast, setLangSavedToast] = useState(false);
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
@@ -131,7 +134,8 @@ export default function ProfilePage() {
     }
   };
 
-  const handleLogout = () => {
+  const handleConfirmLogout = () => {
+    setShowLogoutConfirm(false);
     logout();
     navigate('/');
   };
@@ -139,19 +143,19 @@ export default function ProfilePage() {
   const isSeller = user?.role === 'SUPPLIER' || user?.role === 'ADMIN';
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
+    <div className="mx-auto max-w-5xl overflow-x-hidden px-4 py-8 sm:px-6 lg:px-8">
       {/* Header Card with Compact Change Language Dropdown */}
-      <div className="rounded-3xl bg-gradient-to-r from-brand-700 via-brand-600 to-ink-900 p-6 text-white shadow-md sm:p-8">
+      <div className="rounded-3xl bg-gradient-to-r from-brand-700 via-brand-600 to-ink-900 p-5 text-white shadow-md sm:p-8">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-4">
-            <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-white/15 text-xl font-extrabold text-gold-100 ring-1 ring-white/25">
-              {user ? user.name.charAt(0).toUpperCase() : <UserCircle2 className="h-8 w-8" />}
+          <div className="flex min-w-0 items-center gap-3.5 sm:gap-4">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-white/15 text-lg font-extrabold text-gold-100 ring-1 ring-white/25 sm:h-14 sm:w-14 sm:text-xl">
+              {user ? user.name.charAt(0).toUpperCase() : <UserCircle2 className="h-7 w-7 sm:h-8 sm:w-8" />}
             </div>
-            <div>
-              <h1 className="text-xl font-extrabold tracking-tight sm:text-2xl">
+            <div className="min-w-0">
+              <h1 className="truncate text-lg font-extrabold tracking-tight sm:text-2xl">
                 {user ? user.name : t('profile.title')}
               </h1>
-              <p className="text-xs text-brand-100 sm:text-sm">
+              <p className="truncate text-xs text-brand-100 sm:text-sm">
                 {user ? user.email : 'Manage your account, language, and local seller tools'}
               </p>
             </div>
@@ -178,7 +182,7 @@ export default function ProfilePage() {
               </button>
 
               {langDropdownOpen && (
-                <div className="absolute right-0 z-30 mt-2 w-56 overflow-hidden rounded-2xl border border-slate-200 bg-surface py-1.5 text-ink-900 shadow-xl">
+                <div className="absolute left-0 z-30 mt-2 w-56 overflow-hidden rounded-2xl border border-slate-200 bg-surface py-1.5 text-ink-900 shadow-xl sm:left-auto sm:right-0">
                   {SUPPORTED_LANGUAGES.map((lang) => {
                     const selected = currentLang === lang.code;
                     return (
@@ -207,8 +211,8 @@ export default function ProfilePage() {
             {isAuthenticated ? (
               <button
                 type="button"
-                onClick={handleLogout}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-3.5 py-2 text-xs font-semibold text-white ring-1 ring-white/20 hover:bg-red-500/80"
+                onClick={() => setShowLogoutConfirm(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-3.5 py-2 text-xs font-semibold text-white ring-1 ring-white/20 transition hover:bg-red-500/80"
               >
                 <LogOut className="h-3.5 w-3.5" />
                 {t('nav.logout')}
@@ -237,7 +241,7 @@ export default function ProfilePage() {
         {/* Left & Center: Flipkart-Style Become a Seller + Profile Form */}
         <div className="space-y-6 lg:col-span-2">
           {/* Flipkart-Style Become a Seller Card */}
-          <section className="rounded-2xl border border-gold-500/30 bg-gradient-to-r from-gold-50/80 via-surface to-brand-50/50 p-6 shadow-sm">
+          <section className="rounded-2xl border border-gold-500/30 bg-gradient-to-r from-gold-50/80 via-surface to-brand-50/50 p-5 shadow-sm sm:p-6">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
               <div>
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-gold-500 px-3 py-0.5 text-[11px] font-extrabold uppercase tracking-wide text-ink-900">
@@ -248,8 +252,8 @@ export default function ProfilePage() {
                   Sell Your Local Business Products on MITTI MART
                 </h2>
                 <p className="mt-1 text-xs leading-relaxed text-ink-600 sm:text-sm">
-                  Built for local businesses, artisans, and neighborhood shops that want digital
-                  visibility and direct customers without middlemen.
+                  Built for local businesses, artisans, and neighborhood shops across India that
+                  want digital visibility and direct customers without middlemen.
                 </p>
               </div>
 
@@ -274,7 +278,7 @@ export default function ProfilePage() {
 
           {/* Account Details Form */}
           {isAuthenticated ? (
-            <section className="rounded-2xl border border-slate-200 bg-surface p-6 shadow-sm">
+            <section className="rounded-2xl border border-slate-200 bg-surface p-5 shadow-sm sm:p-6">
               <h2 className="text-lg font-bold text-ink-900">{t('profile.accountDetails')}</h2>
 
               {statusMessage && (
@@ -413,6 +417,51 @@ export default function ProfilePage() {
           </div>
         </aside>
       </div>
+
+      {/* Logout Confirmation Pop-Up Modal */}
+      {showLogoutConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-sm rounded-3xl border border-slate-200 bg-surface p-6 shadow-xl">
+            <div className="flex items-start justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-red-50 text-red-600">
+                  <AlertTriangle className="h-5 w-5" />
+                </div>
+                <h3 className="text-lg font-extrabold text-ink-900">Confirm Logout</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowLogoutConfirm(false)}
+                aria-label="Close"
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-ink-900"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <p className="mt-3 text-sm text-ink-600">
+              Are you sure you want to log out of your MITTI MART account?
+            </p>
+
+            <div className="mt-6 flex justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setShowLogoutConfirm(false)}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-ink-900 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmLogout}
+                className="rounded-xl bg-red-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-red-700"
+              >
+                Confirm Logout
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
