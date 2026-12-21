@@ -18,10 +18,6 @@ const signToken = (payload: AuthPayload): string => {
   return jwt.sign(payload, getJwtSecret(), { expiresIn });
 };
 
-/**
- * Normalizes Indian mobile numbers to a clean 10-digit string (strips +91, leading 0, spaces).
- * Returns null if fewer than 10 digits.
- */
 function normalizePhone(raw?: string | null): string | null {
   if (!raw) return null;
   const digits = raw.replace(/\D/g, '');
@@ -63,9 +59,6 @@ const safeUserSelect = {
   },
 };
 
-/**
- * Automatically promotes an ADMIN user to Main Admin if no Main Admin exists yet in the DB.
- */
 async function ensureMainAdminBootstrap(
   userId: string,
   role: UserRole,
@@ -94,7 +87,7 @@ async function ensureMainAdminBootstrap(
   return true;
 }
 
-// POST /api/v1/auth/register (1 Email + 1 Phone = Strictly 1 Account)
+// POST /api/v1/auth/register
 router.post('/register', async (req: Request, res: Response): Promise<void> => {
   try {
     const {
@@ -146,7 +139,6 @@ router.post('/register', async (req: Request, res: Response): Promise<void> => {
 
     const normalizedEmail = email.trim().toLowerCase();
 
-    // Enforce 1 Email + 1 Phone Number = 1 Account
     const duplicateUser = await prisma.user.findFirst({
       where: {
         OR: [{ email: normalizedEmail }, { phone: cleanPhone }],
@@ -206,7 +198,7 @@ router.post('/register', async (req: Request, res: Response): Promise<void> => {
   }
 });
 
-// POST /api/v1/auth/login (Supports Mobile Number OR Email + Password)
+// POST /api/v1/auth/login
 router.post('/login', async (req: Request, res: Response): Promise<void> => {
   try {
     const { phone, email, identifier, password } = req.body as {
@@ -308,6 +300,50 @@ router.post('/login', async (req: Request, res: Response): Promise<void> => {
     res.status(500).json({
       success: false,
       message: 'Failed to log in. Please try again.',
+    });
+  }
+});
+
+// POST /api/v1/auth/become-seller
+router.post('/become-seller', requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const existing = await prisma.user.findUnique({
+      where: { id: req.user!.userId },
+      select: { id: true, email: true, role: true },
+    });
+
+    if (!existing) {
+      res.status(404).json({
+        success: false,
+        message: 'User account not found.',
+      });
+      return;
+    }
+
+    const nextRole = existing.role === UserRole.ADMIN ? UserRole.ADMIN : UserRole.SUPPLIER;
+
+    const updatedUser = await prisma.user.update({
+      where: { id: existing.id },
+      data: { role: nextRole },
+      select: safeUserSelect,
+    });
+
+    const token = signToken({
+      userId: updatedUser.id,
+      email: updatedUser.email,
+      role: updatedUser.role,
+    });
+
+    res.status(200).json({
+      success: true,
+      message: 'Your account is now upgraded to Seller. You can set up your shop.',
+      data: { token, user: updatedUser },
+    });
+  } catch (error) {
+    console.error('Become seller error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to upgrade account to seller.',
     });
   }
 });

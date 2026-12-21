@@ -2,6 +2,8 @@ import { FormEvent, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
+  ArrowRight,
+  CheckCircle2,
   Eye,
   EyeOff,
   Lock,
@@ -14,6 +16,7 @@ import {
 } from 'lucide-react';
 import MittiMartLogo from '../components/MittiMartLogo';
 import { useAuth } from '../context/AuthContext';
+import { api } from '../lib/api';
 import { SUPPORTED_LANGUAGES, SupportedLangCode } from '../i18n';
 
 function normalizeIndianMobile(raw: string): string | null {
@@ -32,7 +35,7 @@ function normalizeIndianMobile(raw: string): string | null {
 
 export default function RegisterPage() {
   const { i18n } = useTranslation();
-  const { register } = useAuth();
+  const { user, isAuthenticated, register } = useAuth();
   const navigate = useNavigate();
 
   const [role, setRole] = useState<'CUSTOMER' | 'SUPPLIER'>('CUSTOMER');
@@ -42,7 +45,30 @@ export default function RegisterPage() {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [upgrading, setUpgrading] = useState(false);
   const [error, setError] = useState('');
+
+  const handleUpgradeToSeller = async () => {
+    setError('');
+    setUpgrading(true);
+    try {
+      const res = await api.post<{ token?: string }>('/auth/become-seller', {});
+      if (res.data?.token) {
+        if (localStorage.getItem('mitti_mart_token') !== null) {
+          localStorage.setItem('mitti_mart_token', res.data.token);
+        }
+        if (localStorage.getItem('token') !== null) {
+          localStorage.setItem('token', res.data.token);
+        }
+      }
+      window.location.assign('/seller');
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to upgrade your account to Seller.'
+      );
+      setUpgrading(false);
+    }
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -89,6 +115,73 @@ export default function RegisterPage() {
       setSubmitting(false);
     }
   };
+
+  // Logged-in User View: No duplicate registration form — direct Seller Upgrade!
+  if (isAuthenticated && user) {
+    const alreadySeller = user.role === 'SUPPLIER' || user.role === 'ADMIN';
+
+    return (
+      <div className="flex min-h-[calc(100vh-8rem)] items-center justify-center px-4 py-10 sm:px-6">
+        <div className="w-full max-w-lg rounded-3xl border border-slate-200 bg-surface p-6 text-center shadow-lg shadow-slate-200/60 sm:p-8">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-gold-50 text-gold-600">
+            <Store className="h-7 w-7" />
+          </div>
+
+          <h1 className="mt-4 text-2xl font-extrabold tracking-tight text-ink-900">
+            {alreadySeller ? 'Your Seller Account is Ready!' : 'Become a MITTI MART Seller'}
+          </h1>
+          <p className="mt-1.5 text-sm text-ink-600">
+            {alreadySeller
+              ? 'You already have Seller access on this account. Open Seller Hub to manage your shop and products.'
+              : 'You are already signed in as a Customer. Upgrade this same account to open your local shop — no new account needed.'}
+          </p>
+
+          <div className="mt-5 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-left text-xs text-ink-700">
+            <div className="flex items-center justify-between py-1">
+              <span className="text-ink-500">Account Name</span>
+              <span className="font-bold text-ink-900">{user.name}</span>
+            </div>
+            {user.phone && (
+              <div className="flex items-center justify-between py-1">
+                <span className="text-ink-500">Mobile Number</span>
+                <span className="font-bold text-ink-900">{user.phone}</span>
+              </div>
+            )}
+            <div className="flex items-center justify-between py-1">
+              <span className="text-ink-500">Email</span>
+              <span className="font-bold text-ink-900">{user.email}</span>
+            </div>
+          </div>
+
+          {error && (
+            <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-600">
+              {error}
+            </div>
+          )}
+
+          {alreadySeller ? (
+            <Link
+              to="/seller"
+              className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brand-600 py-3 text-sm font-extrabold text-white shadow-sm transition hover:bg-brand-700"
+            >
+              Open Seller Hub
+              <ArrowRight className="h-4 w-4" />
+            </Link>
+          ) : (
+            <button
+              type="button"
+              disabled={upgrading}
+              onClick={() => void handleUpgradeToSeller()}
+              className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gold-500 py-3 text-sm font-extrabold text-ink-900 shadow-sm transition hover:bg-gold-600 hover:text-white disabled:opacity-60"
+            >
+              <CheckCircle2 className="h-4 w-4" />
+              {upgrading ? 'Upgrading Account...' : 'Upgrade to Seller & Open Shop'}
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex min-h-[calc(100vh-8rem)] items-center justify-center px-4 py-10 sm:px-6">

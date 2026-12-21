@@ -219,7 +219,7 @@ export default function AboutPage() {
 
           <h1 className="mt-4 text-3xl font-extrabold tracking-tight sm:text-5xl">MITTI MART</h1>
           <p className="mt-2 text-xl font-bold text-gold-100 sm:text-2xl">
-            मिट्टी से बाज़ार तक, हुनर से पहचान!
+            मिट्टी से बाज़ार तक, हुनर कि पहचान!
           </p>
           <p className="mt-3 inline-flex items-center gap-2 rounded-xl bg-white/10 px-3.5 py-1.5 text-xs font-semibold text-white ring-1 ring-white/20 sm:text-sm">
             <Building2 className="h-4 w-4 shrink-0 text-gold-500" />
