@@ -15,6 +15,7 @@ import {
   Truck,
 } from 'lucide-react';
 import { api, Category, Product, Shop } from '../lib/api';
+import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
 
 interface BusinessTabItem {
@@ -122,8 +123,33 @@ interface SellerCardData {
   itemCount: number;
 }
 
+function isOwnShop(
+  shop: Shop,
+  userId?: string,
+  userShopId?: string
+): boolean {
+  if (!userId && !userShopId) return false;
+  const s = shop as Shop & { ownerId?: string; owner?: { id?: string } };
+  if (userShopId && s.id === userShopId) return true;
+  if (userId && (s.ownerId === userId || s.owner?.id === userId)) return true;
+  return false;
+}
+
+function isOwnProduct(
+  product: Product,
+  userId?: string,
+  userShopId?: string
+): boolean {
+  if (!userId && !userShopId) return false;
+  const pShop = product.shop as (Product['shop'] & { ownerId?: string }) | undefined;
+  if (userShopId && product.shopId === userShopId) return true;
+  if (userId && pShop?.ownerId === userId) return true;
+  return false;
+}
+
 export default function HomePage() {
   const { t } = useTranslation();
+  const { user } = useAuth();
   const { addToCart, getItemQuantity } = useCart();
   const navigate = useNavigate();
 
@@ -188,16 +214,25 @@ export default function HomePage() {
 
   const { sellers, products } = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const currentUserId = user?.id;
+    const currentUserShopId = user?.shop?.id;
+
+    const visibleShops = allShops.filter(
+      (s) => !isOwnShop(s, currentUserId, currentUserShopId)
+    );
+    const visibleProducts = allProducts.filter(
+      (p) => !isOwnProduct(p, currentUserId, currentUserShopId)
+    );
 
     if (activeTab.id === 'all') {
-      const filteredShops = allShops.filter((s) => {
+      const filteredShops = visibleShops.filter((s) => {
         if (!q) return true;
         return `${s.name} ${s.city} ${s.address} ${s.description || ''}`
           .toLowerCase()
           .includes(q);
       });
 
-      const filteredProds = allProducts.filter((p) => {
+      const filteredProds = visibleProducts.filter((p) => {
         if (!q) return true;
         return `${p.name} ${p.description || ''} ${p.shop?.name || ''} ${p.category?.nameEn || ''}`
           .toLowerCase()
@@ -223,7 +258,7 @@ export default function HomePage() {
       return { sellers: mappedSellers, products: filteredProds.slice(0, 8) };
     }
 
-    const matchingProducts = allProducts.filter((p) => {
+    const matchingProducts = visibleProducts.filter((p) => {
       const catSlug = (p.category?.slug || '').toLowerCase();
       const catName = `${p.category?.nameEn || ''} ${p.category?.nameHi || ''}`.toLowerCase();
       const text = `${p.name} ${p.description || ''} ${catName} ${catSlug}`.toLowerCase();
@@ -239,7 +274,7 @@ export default function HomePage() {
         .includes(q);
     });
 
-    const matchingShops = allShops.filter((s) => {
+    const matchingShops = visibleShops.filter((s) => {
       const shopText = `${s.name} ${s.description || ''} ${s.address}`.toLowerCase();
       const hasProduct = matchingProducts.some((p) => p.shopId === s.id);
       const matchesTab =
@@ -276,7 +311,7 @@ export default function HomePage() {
       sellers: Array.from(sellerMap.values()),
       products: matchingProducts.slice(0, 8),
     };
-  }, [activeTab, allProducts, allShops, searchQuery]);
+  }, [activeTab, allProducts, allShops, searchQuery, user]);
 
   const handleSearchSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -288,7 +323,6 @@ export default function HomePage() {
 
   return (
     <div className="overflow-x-hidden pb-14">
-      {/* Search Bar Only */}
       <div className="border-b border-slate-200 bg-surface">
         <div className="mx-auto max-w-7xl px-4 py-3 sm:px-6 lg:px-8">
           <form onSubmit={handleSearchSubmit} className="flex items-center gap-2">
@@ -313,7 +347,6 @@ export default function HomePage() {
         </div>
       </div>
 
-      {/* Horizontal Business Tabs Strip */}
       <div className="border-b border-slate-200 bg-surface">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="flex gap-5 overflow-x-auto pt-3">
@@ -346,7 +379,6 @@ export default function HomePage() {
       </div>
 
       <div className="mx-auto max-w-7xl space-y-10 px-4 pt-7 sm:px-6 lg:px-8">
-        {/* Sellers in Selected Tab */}
         <section>
           <div className="flex items-center justify-between gap-2">
             <h1 className="text-xl font-extrabold text-ink-900 sm:text-2xl">
@@ -463,7 +495,7 @@ export default function HomePage() {
                       {waNumber && (
                         <a
                           href={`https://wa.me/${waNumber}?text=${encodeURIComponent(
-                            `Namaste! Enquiring from ${seller.name} on MITTI MART.`
+                            `Hello ${seller.name}, I saw your shop on MITTI MART and I need more information about your products.`
                           )}`}
                           target="_blank"
                           rel="noreferrer"
@@ -487,7 +519,6 @@ export default function HomePage() {
           )}
         </section>
 
-        {/* Products in Selected Tab */}
         {products.length > 0 && (
           <section>
             <h2 className="text-lg font-extrabold text-ink-900 sm:text-xl">
