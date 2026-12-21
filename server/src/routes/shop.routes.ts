@@ -24,7 +24,6 @@ const toCategorySlug = (text: string): string => {
     .replace(/^-+|-+$/g, '');
 };
 
-// GET /api/v1/shops/categories
 router.get('/categories', async (_req: Request, res: Response): Promise<void> => {
   try {
     const categories = await prisma.category.findMany({
@@ -49,7 +48,6 @@ router.get('/categories', async (_req: Request, res: Response): Promise<void> =>
   }
 });
 
-// POST /api/v1/shops/categories (Create or reuse category)
 router.post(
   '/categories',
   requireAuth,
@@ -118,7 +116,6 @@ router.post(
   }
 );
 
-// DELETE /api/v1/shops/categories/:id (Admin only)
 router.delete(
   '/categories/:id',
   requireAuth,
@@ -166,7 +163,6 @@ router.delete(
   }
 );
 
-// GET /api/v1/shops/my-shop (Supplier / Admin)
 router.get(
   '/my-shop',
   requireAuth,
@@ -196,7 +192,6 @@ router.get(
   }
 );
 
-// Shared Create/Update handler for Seller Shop Profile
 const upsertMyShopHandler = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const existing = await prisma.shop.findUnique({
@@ -215,6 +210,7 @@ const upsertMyShopHandler = async (req: AuthRequest, res: Response): Promise<voi
       latitude,
       longitude,
       imageUrl,
+      upiQrUrl,
       supportsPickup,
       supportsDelivery,
       deliveryRadiusKm,
@@ -229,6 +225,7 @@ const upsertMyShopHandler = async (req: AuthRequest, res: Response): Promise<voi
       latitude?: number;
       longitude?: number;
       imageUrl?: string;
+      upiQrUrl?: string;
       supportsPickup?: boolean;
       supportsDelivery?: boolean;
       deliveryRadiusKm?: number;
@@ -260,6 +257,7 @@ const upsertMyShopHandler = async (req: AuthRequest, res: Response): Promise<voi
           latitude: lat ?? 19.8833,
           longitude: lng ?? 74.4833,
           imageUrl: imageUrl?.trim() || null,
+          upiQrUrl: upiQrUrl?.trim() || null,
           supportsPickup: supportsPickup ?? true,
           supportsDelivery: supportsDelivery ?? true,
           deliveryRadiusKm:
@@ -269,7 +267,7 @@ const upsertMyShopHandler = async (req: AuthRequest, res: Response): Promise<voi
 
       res.status(201).json({
         success: true,
-        message: 'Shop profile saved successfully.',
+        message: 'Shop submitted for Admin review. Once approved, your shop will go live.',
         data: { shop },
       });
       return;
@@ -288,6 +286,7 @@ const upsertMyShopHandler = async (req: AuthRequest, res: Response): Promise<voi
         ...(lat !== null ? { latitude: lat } : {}),
         ...(lng !== null ? { longitude: lng } : {}),
         ...(imageUrl !== undefined ? { imageUrl: imageUrl?.trim() || null } : {}),
+        ...(upiQrUrl !== undefined ? { upiQrUrl: upiQrUrl?.trim() || null } : {}),
         ...(typeof supportsPickup === 'boolean' ? { supportsPickup } : {}),
         ...(typeof supportsDelivery === 'boolean' ? { supportsDelivery } : {}),
         ...(typeof deliveryRadiusKm === 'number' && deliveryRadiusKm > 0
@@ -310,7 +309,6 @@ const upsertMyShopHandler = async (req: AuthRequest, res: Response): Promise<voi
   }
 };
 
-// POST / PATCH / PUT /api/v1/shops/my-shop
 router.post(
   '/my-shop',
   requireAuth,
@@ -330,7 +328,6 @@ router.put(
   upsertMyShopHandler
 );
 
-// GET /api/v1/shops (Public Nearby Discovery with Haversine sorting)
 router.get('/', async (req: Request, res: Response): Promise<void> => {
   try {
     const userLat = parseCoordinate(req.query.lat);
@@ -338,13 +335,11 @@ router.get('/', async (req: Request, res: Response): Promise<void> => {
     const maxDistanceKm = parseCoordinate(req.query.maxDistanceKm);
     const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
     const city = typeof req.query.city === 'string' ? req.query.city.trim() : '';
-    const verifiedOnly = req.query.verifiedOnly === 'true';
     const includeUnverified = req.query.includeUnverified === 'true';
 
     const shops = await prisma.shop.findMany({
       where: {
-        ...(includeUnverified ? {} : { isActive: true }),
-        ...(verifiedOnly ? { isVerified: true } : {}),
+        ...(includeUnverified ? {} : { isActive: true, isVerified: true }),
         ...(city ? { city: { contains: city, mode: 'insensitive' } } : {}),
         ...(search
           ? {
@@ -404,7 +399,6 @@ router.get('/', async (req: Request, res: Response): Promise<void> => {
   }
 });
 
-// POST /api/v1/shops (Create Shop for Supplier)
 router.post(
   '/',
   requireAuth,
@@ -412,7 +406,6 @@ router.post(
   upsertMyShopHandler
 );
 
-// GET /api/v1/shops/:slugOrId (Public Shop Details + Products)
 router.get('/:slugOrId', async (req: Request, res: Response): Promise<void> => {
   try {
     const slugOrId = String(req.params.slugOrId);
@@ -469,7 +462,6 @@ router.get('/:slugOrId', async (req: Request, res: Response): Promise<void> => {
   }
 });
 
-// PATCH /api/v1/shops/:id/verify (Admin Moderation)
 router.patch(
   '/:id/verify',
   requireAuth,
