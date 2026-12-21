@@ -7,7 +7,7 @@ import {
   Compass,
   Eye,
   HeartHandshake,
-  Store,
+  Sparkles,
   Target,
 } from 'lucide-react';
 import MittiMartLogo from '../components/MittiMartLogo';
@@ -17,8 +17,10 @@ interface ProfileEntry {
   sectionLabel: string;
   name: string;
   title: string;
+  highlight: string;
   roleLabel?: string;
   description: string;
+  details: string[];
   imageUrl: string;
   initials: string;
   accent: 'brand' | 'gold';
@@ -27,97 +29,141 @@ interface ProfileEntry {
 const VERTICAL_PROFILES: ProfileEntry[] = [
   {
     id: 'kb-rohamare',
-    sectionLabel: 'THE LEGACY THAT INSPIRES US',
+    sectionLabel: '1. THE LEGACY THAT INSPIRES US',
     name: 'Late Sahakar Maharshi Shri K. B. Rohamare (Dada)',
     title: 'Founder Chairman – Kopargaon Taluka Education Society',
+    highlight: 'Empowering Rural Minds Since 1964 • Education, Cooperation & Village Development',
+    roleLabel: 'Founder Chairman – Kopargaon Taluka Education Society',
     description:
-      'A visionary leader who dedicated his efforts to rural education and social development. His vision laid the foundation of educational opportunities for rural communities and continues to inspire initiatives like Mitti Mart.',
+      'Established in 1964 with the financial support of Padma Bhushan Late Shri K. J. Somaiya and land contribution by Late Shri Mohaniraj Korhalkar, Dada envisioned education as a powerful instrument for rural transformation.',
+    details: [
+      'Education for Transformation: Making education accessible and using knowledge as a foundation for progress.',
+      'Empowerment through Opportunities: Encouraging individuals to develop their skills, become self-reliant and contribute to society.',
+      'Village Development through Collective Growth: Promoting inclusive development by recognising and encouraging local potential.',
+      'Guiding Thought: From educating minds to empowering hands – creating opportunities for a stronger and self-reliant society.',
+    ],
     imageUrl: '/images/rohamare-dada.png',
     initials: 'KR',
     accent: 'gold',
   },
   {
     id: 'sandeep-rohamare',
-    sectionLabel: 'TRUSTEE – K. J. SOMAIYA COLLEGE',
+    sectionLabel: "3. FROM THE MANAGING TRUSTEE'S DESK",
     name: 'Sandeep Dada Rohamare',
     title: 'Trustee – K. J. Somaiya College of Arts, Commerce and Science, Kopargaon',
-    roleLabel: 'Trustee – K. J. Somaiya College',
+    highlight: 'Carrying Forward a Legacy • Student Innovation & Community Empowerment',
+    roleLabel: 'Trustee – Kopargaon Taluka Education Society',
     description:
-      'Supporting student innovation, institutional growth, and grassroots initiatives that empower local talent and small businesses across India.',
+      'Carrying forward the legacy of Late Sahakar Maharshi Shri K. B. Rohamare (Dada), supporting student innovation, faculty collaboration, and grassroots initiatives that connect local creators with digital commerce.',
+    details: [
+      'Bridges institutional knowledge with practical application for local artisans, farmers, women entrepreneurs and small businesses.',
+      'Encourages collective student-faculty efforts to build sustainable livelihoods.',
+      'Commitment: Our legacy is our inspiration. Empowerment is our commitment. Community development is our shared responsibility.',
+    ],
     imageUrl: '/images/trustee-sandeep-rohamare.jpeg',
     initials: 'SR',
     accent: 'brand',
   },
   {
     id: 'vijay-thange',
-    sectionLabel: "FROM THE PRINCIPAL'S DESK",
+    sectionLabel: "4. FROM THE PRINCIPAL'S DESK",
     name: 'Prof. Dr. Vijay Thange',
     title: 'Principal – K. J. Somaiya College of Arts, Commerce and Science, Kopargaon',
+    highlight: 'Education Beyond Classrooms • Entrepreneurship & Social Responsibility',
+    roleLabel: 'Principal, K. J. Somaiya College of Arts, Commerce and Science, Kopargaon',
     description:
-      "Believes in education beyond classrooms, encouraging innovation, entrepreneurship and practical learning. Mitti Mart reflects the institution's commitment to connecting education with community development.",
+      'Believes education finds its true purpose when knowledge translates into action, nurturing creativity, leadership, NSS initiatives, and practical entrepreneurship among students.',
+    details: [
+      'Connects commerce, management, technology, digital marketing and communication with real community needs.',
+      'Promotes indigenous products and sustainable community development.',
+      'Together, let us take local talent from Mitti to the Marketplace!',
+    ],
     imageUrl: '/images/principal-vijay-thange.jpeg',
     initials: 'VT',
     accent: 'gold',
   },
   {
     id: 'ra-jadhav',
-    sectionLabel: 'THE IDEATOR OF MITTI MART',
+    sectionLabel: '5. FROM DREAM TO REALITY — IDEATOR OF MITTI MART',
     name: 'Prof. Dr. R. A. Jadhav',
     title: 'Ideator of Mitti Mart',
+    highlight: 'Conceptualised Mitti Mart • Rural Empowerment Meets Digital Era',
+    roleLabel: 'Ideator of Mitti Mart',
     description:
-      'Conceptualised Mitti Mart with the vision of empowering local entrepreneurs through digital technology and connecting traditional businesses with modern marketplaces across India.',
+      'Conceptualised Mitti Mart around a simple question: why should local talent remain limited to traditional markets when digital technology can connect it to a wider world?',
+    details: [
+      'Continuing Dada’s Dream: Transforming rural development and self-reliance into digital opportunities.',
+      'Local Entrepreneurs: Platform for artisans, farmers, vendors and women-led SHGs.',
+      'Students: Practical exposure to digital marketing, website management, entrepreneurship and teamwork.',
+      'Community: Discovering locally made products while supporting inclusive economic growth.',
+    ],
     imageUrl: '/images/ideator-ra-jadhav.jpeg',
     initials: 'RJ',
     accent: 'brand',
   },
 ];
 
-// Vijay Somase first, Neha Gurave after
 const TEAM_VERTICAL_PROFILES: ProfileEntry[] = [
   {
     id: 'vd-somase',
-    sectionLabel: 'OUR TEAM',
+    sectionLabel: '6. THE TEAM BEHIND MITTI MART',
     name: 'Prof. V. D. Somase',
     title: 'Department of Commerce and Management',
-    roleLabel: 'Business Development and Marketplace Coordination.',
+    highlight: 'Business Development & Marketplace Coordination • Vendor Engagement',
+    roleLabel: 'Business Development and Marketplace Coordination',
     description:
-      'Contributes to marketplace planning, vendor engagement, product categorisation and business coordination.',
+      'Contributes to the business and management aspects of Mitti Mart, including marketplace planning, vendor engagement, product categorisation and coordination of entrepreneurial activities.',
+    details: [
+      'Aligns vendor onboarding and category structure with practical commerce workflows.',
+    ],
     imageUrl: '/images/team-vd-somase.jpeg',
     initials: 'VS',
     accent: 'gold',
   },
   {
     id: 'neha-gurave',
-    sectionLabel: 'OUR TEAM',
+    sectionLabel: '6. THE TEAM BEHIND MITTI MART',
     name: 'Prof. Neha Gurave',
     title: 'Soft Skills Trainer and Training Officer',
-    roleLabel: 'Communication, Capacity Building and Community Engagement.',
+    highlight: 'Communication, Capacity Building & Community Engagement',
+    roleLabel: 'Communication, Capacity Building and Community Engagement',
     description:
-      'Supports vendor interaction, communication, training and coordination between students and local entrepreneurs.',
+      'Contributes to communication strategies, vendor interaction, soft skills development, training and capacity-building initiatives, supporting effective coordination between students, local entrepreneurs and the wider community.',
+    details: [
+      'Strengthens entrepreneur readiness and student-community collaboration.',
+    ],
     imageUrl: '/images/team-neha-gurave.jpeg',
     initials: 'NG',
     accent: 'brand',
   },
   {
     id: 'oa-dhanwate',
-    sectionLabel: 'OUR TEAM',
+    sectionLabel: '6. THE TEAM BEHIND MITTI MART',
     name: 'Prof. O. A. Dhanwate',
     title: 'Department of Computer Science',
-    roleLabel: 'Technical Support.',
+    highlight: 'Technical Support & Digital Integration',
+    roleLabel: 'Technical Support and Digital Integration',
     description:
-      'Provides technical guidance and supports campus technical coordination for the initiative.',
+      'Contributes to the technical aspects of the venture, including digital integration, website-related coordination, technical support and platform development.',
+    details: [
+      'Supports campus-level technical coordination and digital integration guidance.',
+    ],
     imageUrl: '/images/team-oa-dhanwate.jpeg',
     initials: 'OD',
     accent: 'brand',
   },
   {
     id: 'rihan-pathan',
-    sectionLabel: 'OUR TEAM',
+    sectionLabel: '6. THE TEAM BEHIND MITTI MART',
     name: 'Rihan Pathan',
-    title: 'T.Y. B.Sc. Computer Science',
+    title: 'T.Y. B.Sc. Computer Science (student)',
+    highlight: 'Full-Stack Developer of Website — Developed whole MITTI MART website alone.',
     roleLabel: 'Full-Stack Developer of Website — Developed whole MITTI MART website alone.',
     description:
       'Full-Stack Developer of Website — Developed whole MITTI MART website alone, handling frontend UI, backend APIs, database schema, localization, and end-to-end implementation.',
+    details: [
+      'End-to-end architecture, UI, APIs, database schema, and localization.',
+    ],
     imageUrl: '/images/team-rihan-pathan.jpeg',
     initials: 'RP',
     accent: 'gold',
@@ -165,10 +211,14 @@ function ExpandableVerticalCard({ item }: { item: ProfileEntry }) {
         )}
       </div>
 
-      {/* Name & Designation Always Visible + Arrow Below Image */}
-      <div className="border-t border-slate-100 px-6 pt-4 pb-3 text-center">
+      {/* Name, Designation & Most Imp Highlights Below Photo + View Info Arrow */}
+      <div className="border-t border-slate-100 px-6 pt-4 pb-4 text-center">
         <h3 className="text-lg font-extrabold text-ink-900">{item.name}</h3>
         <p className="mt-1 text-xs font-bold italic text-brand-600 sm:text-sm">{item.title}</p>
+
+        <div className="mt-2.5 inline-flex items-center justify-center rounded-xl bg-brand-50/90 px-3.5 py-1.5 text-xs font-bold text-brand-800 ring-1 ring-brand-200/70">
+          {item.highlight}
+        </div>
 
         <div className="mt-3 flex justify-center">
           <button
@@ -188,9 +238,9 @@ function ExpandableVerticalCard({ item }: { item: ProfileEntry }) {
         </div>
       </div>
 
-      {/* Role & Full Info Revealed on Arrow Click */}
+      {/* Complete Info Revealed on View Info */}
       {expanded && (
-        <div className="border-t border-slate-100 bg-slate-50/40 px-6 py-4">
+        <div className="space-y-3 border-t border-slate-100 bg-slate-50/40 px-6 py-4">
           {item.roleLabel && (
             <div className="rounded-xl bg-gold-50/90 px-3.5 py-2 text-xs text-ink-900">
               <span className="font-extrabold text-gold-600">Role: </span>
@@ -198,7 +248,18 @@ function ExpandableVerticalCard({ item }: { item: ProfileEntry }) {
             </div>
           )}
 
-          <p className="mt-3 text-sm leading-relaxed text-ink-600">{item.description}</p>
+          <p className="text-sm leading-relaxed text-ink-600">{item.description}</p>
+
+          {item.details.length > 0 && (
+            <ul className="space-y-1.5 border-t border-slate-200/70 pt-3 text-xs leading-relaxed text-ink-700 sm:text-sm">
+              {item.details.map((point) => (
+                <li key={point} className="flex items-start gap-2">
+                  <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-brand-600" />
+                  <span>{point}</span>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
     </article>
@@ -236,13 +297,6 @@ export default function AboutPage() {
               <Compass className="h-4 w-4" />
               Explore Marketplace
             </Link>
-            <Link
-              to="/register"
-              className="inline-flex items-center gap-2 rounded-xl bg-white/15 px-5 py-2.5 text-sm font-semibold text-white ring-1 ring-white/25 transition hover:bg-white/25"
-            >
-              <Store className="h-4 w-4" />
-              Become a Seller
-            </Link>
           </div>
         </div>
       </section>
@@ -262,12 +316,18 @@ export default function AboutPage() {
             An initiative of K. J. Somaiya College of Arts, Commerce and Science. Kopargaon
           </h2>
           <p className="text-sm leading-relaxed text-ink-600 sm:text-base">
-            Mitti Mart is a digital marketplace connecting local artisans, farmers, traditional
-            craftsmen and small businesses across India with digital opportunities. Inspired by Vocal
-            for Local, we aim to promote indigenous products, empower local entrepreneurs who cannot
-            easily come onto big online platforms, and bring traditional skills to the digital
-            world.
+            Mitti Mart is a digital marketplace envisioned to connect the traditional skills,
+            creativity and entrepreneurial spirit of local vendors, artisans, farmers, self-help
+            groups and small business owners with digital commerce. Inspired by Vocal for Local, we
+            aim to promote indigenous products, empower local entrepreneurs who cannot easily come
+            onto big online platforms, and bring education, technology, innovation and social
+            responsibility together.
           </p>
+          <div className="rounded-2xl border border-gold-500/30 bg-gold-50/70 px-4 py-3 text-xs font-semibold text-ink-900 sm:text-sm">
+            <span className="font-extrabold text-gold-700">Our Belief: </span>
+            Every product has a story, every artisan has a skill, and every local business deserves
+            recognition.
+          </div>
         </section>
 
         {/* OUR MISSION & OUR VISION First */}
@@ -289,8 +349,9 @@ export default function AboutPage() {
             </div>
             <h2 className="mt-4 text-xl font-extrabold text-ink-900">OUR VISION</h2>
             <p className="mt-2 text-sm leading-relaxed text-ink-600 sm:text-base">
-              To empower local entrepreneurs across India, preserve traditional craftsmanship and
-              create digital opportunities for local communities.
+              Transforming local talent into digital opportunities and local entrepreneurship into
+              sustainable livelihoods — preserving traditional craftsmanship and empowering local
+              communities.
             </p>
           </div>
         </section>
@@ -328,6 +389,43 @@ export default function AboutPage() {
               ))}
             </div>
           )}
+        </section>
+
+        {/* OUR PROMISE */}
+        <section className="rounded-3xl border border-slate-200 bg-surface p-6 shadow-sm sm:p-8">
+          <div className="flex items-center gap-2 text-brand-700">
+            <Sparkles className="h-5 w-5 text-gold-600" />
+            <h2 className="text-lg font-extrabold tracking-wide">OUR PROMISE</h2>
+          </div>
+          <p className="mt-1 text-sm font-semibold text-ink-900">
+            Local Skills. Digital Opportunities. Collective Growth.
+          </p>
+          <ul className="mt-4 grid gap-2.5 text-sm text-ink-600 sm:grid-cols-2">
+            <li className="flex items-start gap-2">
+              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-brand-600" />
+              <span>Promoting local products and indigenous craftsmanship.</span>
+            </li>
+            <li className="flex items-start gap-2">
+              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-brand-600" />
+              <span>Supporting rural artisans, vendors and small entrepreneurs.</span>
+            </li>
+            <li className="flex items-start gap-2">
+              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-brand-600" />
+              <span>Encouraging women-led businesses and self-help groups.</span>
+            </li>
+            <li className="flex items-start gap-2">
+              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-brand-600" />
+              <span>Creating practical learning opportunities for students.</span>
+            </li>
+            <li className="flex items-start gap-2">
+              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-brand-600" />
+              <span>Connecting traditional skills with modern technology.</span>
+            </li>
+            <li className="flex items-start gap-2">
+              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-brand-600" />
+              <span>Encouraging entrepreneurship and sustainable livelihoods.</span>
+            </li>
+          </ul>
         </section>
 
         {/* Closing Brand Banner */}
