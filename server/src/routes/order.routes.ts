@@ -33,7 +33,6 @@ const VALID_ITEM_STATUSES = new Set<OrderItemStatus>([
   OrderItemStatus.CANCELLED,
 ]);
 
-// POST /api/v1/orders (Place Multi-Seller Order)
 router.post('/', requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const {
@@ -44,6 +43,7 @@ router.post('/', requireAuth, async (req: AuthRequest, res: Response): Promise<v
       deliveryAddress,
       customerPhone,
       notes,
+      paymentScreenshotUrl,
     } = req.body as {
       items?: Array<{ productId?: string; quantity?: number }>;
       paymentMethod?: PaymentMethod | string;
@@ -52,6 +52,7 @@ router.post('/', requireAuth, async (req: AuthRequest, res: Response): Promise<v
       deliveryAddress?: string;
       customerPhone?: string;
       notes?: string;
+      paymentScreenshotUrl?: string;
     };
 
     if (!Array.isArray(items) || items.length === 0) {
@@ -93,7 +94,16 @@ router.post('/', requireAuth, async (req: AuthRequest, res: Response): Promise<v
           ? PaymentMethod.ONLINE
           : PaymentMethod.COD;
 
-    // Normalize and merge duplicate productIds in cart
+    const cleanScreenshotUrl = paymentScreenshotUrl?.trim() || null;
+
+    if (chosenPayment === PaymentMethod.ONLINE && !cleanScreenshotUrl) {
+      res.status(400).json({
+        success: false,
+        message: 'Please upload your UPI payment screenshot before placing the order.',
+      });
+      return;
+    }
+
     const quantityByProduct = new Map<string, number>();
     for (const item of items) {
       const pid = item.productId?.trim();
@@ -110,12 +120,11 @@ router.post('/', requireAuth, async (req: AuthRequest, res: Response): Promise<v
 
     const productIds = Array.from(quantityByProduct.keys());
 
-    // Fetch & validate products BEFORE starting the transaction to minimize Neon latency
     const products = await prisma.product.findMany({
       where: {
         id: { in: productIds },
         isAvailable: true,
-        shop: { isActive: true },
+        shop: { isActive: true, isVerified: true },
       },
       select: {
         id: true,
@@ -123,6 +132,9 @@ router.post('/', requireAuth, async (req: AuthRequest, res: Response): Promise<v
         price: true,
         stock: true,
         shopId: true,
+        shop: {
+          select: { ownerId: true },
+        },
       },
     });
 
@@ -143,6 +155,14 @@ router.post('/', requireAuth, async (req: AuthRequest, res: Response): Promise<v
     }> = [];
 
     for (const product of products) {
+      if (product.shop.ownerId === req.user!.userId) {
+        res.status(400).json({
+          success: false,
+          message: `You cannot order your own product ("${product.name}").`,
+        });
+        return;
+      }
+
       const requestedQty = quantityByProduct.get(product.id) ?? 0;
 
       if (product.stock < requestedQty) {
@@ -162,7 +182,6 @@ router.post('/', requireAuth, async (req: AuthRequest, res: Response): Promise<v
       });
     }
 
-    // Fast parallel stock decrement + order creation inside extended-timeout transaction
     const createdOrder = await prisma.$transaction(async (tx) => {
       await Promise.all(
         orderItemsData.map((entry) =>
@@ -185,6 +204,8 @@ router.post('/', requireAuth, async (req: AuthRequest, res: Response): Promise<v
             chosenFulfillment === FulfillmentType.DELIVERY ? resolvedAddress : null,
           customerPhone: customerPhone.trim(),
           notes: notes?.trim() || null,
+          paymentScreenshotUrl:
+            chosenPayment === PaymentMethod.ONLINE ? cleanScreenshotUrl : null,
           items: {
             create: orderItemsData,
           },
@@ -235,7 +256,6 @@ router.post('/', requireAuth, async (req: AuthRequest, res: Response): Promise<v
   }
 });
 
-// GET /api/v1/orders/my-orders (Customer Order History)
 router.get('/my-orders', requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const orders = await prisma.order.findMany({
@@ -278,7 +298,6 @@ router.get('/my-orders', requireAuth, async (req: AuthRequest, res: Response): P
   }
 });
 
-// Shared handler for GET /api/v1/orders/seller-orders and GET /api/v1/orders/seller
 const getSellerOrdersHandler = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const shop = await prisma.shop.findUnique({
@@ -306,6 +325,7 @@ const getSellerOrdersHandler = async (req: AuthRequest, res: Response): Promise<
             orderNumber: true,
             paymentMethod: true,
             paymentStatus: true,
+            paymentScreenshotUrl: true,
             fulfillmentType: true,
             shippingAddress: true,
             customerPhone: true,
@@ -347,7 +367,6 @@ router.get(
   getSellerOrdersHandler
 );
 
-// PATCH /api/v1/orders/items/:itemId/status (Supplier / Admin Fulfillment Update)
 router.patch(
   '/items/:itemId/status',
   requireAuth,
@@ -355,7 +374,10 @@ router.patch(
   async (req: AuthRequest, res: Response): Promise<void> => {
     try {
       const itemId = String(req.params.itemId);
-      const { status } = req.body as { status?: OrderItemStatus };
+      const { status, expectedDeliveryDate } = req.body as {
+        status?: OrderItemStatus;
+        expectedDeliveryDate?: string | null;
+      };
 
       if (!status || !VALID_ITEM_STATUSES.has(status)) {
         res.status(400).json({
@@ -401,7 +423,12 @@ router.patch(
 
         return tx.orderItem.update({
           where: { id: itemId },
-          data: { status },
+          data: {
+            status,
+            ...(expectedDeliveryDate !== undefined
+              ? { expectedDeliveryDate: expectedDeliveryDate?.trim() || null }
+              : {}),
+          },
           include: {
             product: { select: { id: true, name: true } },
           },
@@ -423,7 +450,6 @@ router.patch(
   }
 );
 
-// GET /api/v1/orders/admin/overview (Admin Dashboard Stats & Moderation)
 router.get(
   '/admin/overview',
   requireAuth,
