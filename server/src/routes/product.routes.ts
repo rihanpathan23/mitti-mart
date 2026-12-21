@@ -16,7 +16,6 @@ const makeProductSlug = (name: string): string => {
   return `${base || 'product'}-${suffix}`;
 };
 
-// GET /api/v1/products/my-products (Supplier's own inventory)
 router.get(
   '/my-products',
   requireAuth,
@@ -58,7 +57,6 @@ router.get(
   }
 );
 
-// GET /api/v1/products (Public Product Discovery + Haversine Sorting)
 router.get('/', async (req: Request, res: Response): Promise<void> => {
   try {
     const userLat = parseCoordinate(req.query.lat);
@@ -73,7 +71,7 @@ router.get('/', async (req: Request, res: Response): Promise<void> => {
     const products = await prisma.product.findMany({
       where: {
         isAvailable: true,
-        shop: { isActive: true },
+        shop: { isActive: true, isVerified: true },
         ...(shopId ? { shopId } : {}),
         ...(category
           ? {
@@ -105,11 +103,14 @@ router.get('/', async (req: Request, res: Response): Promise<void> => {
         shop: {
           select: {
             id: true,
+            ownerId: true,
             name: true,
             slug: true,
+            address: true,
             city: true,
             phone: true,
             whatsapp: true,
+            upiQrUrl: true,
             latitude: true,
             longitude: true,
             supportsPickup: true,
@@ -168,7 +169,6 @@ router.get('/', async (req: Request, res: Response): Promise<void> => {
   }
 });
 
-// GET /api/v1/products/:id (Public Product Details)
 router.get('/:id', async (req: Request, res: Response): Promise<void> => {
   try {
     const productId = String(req.params.id);
@@ -182,10 +182,12 @@ router.get('/:id', async (req: Request, res: Response): Promise<void> => {
         shop: {
           select: {
             id: true,
+            ownerId: true,
             name: true,
             slug: true,
             phone: true,
             whatsapp: true,
+            upiQrUrl: true,
             address: true,
             city: true,
             latitude: true,
@@ -247,7 +249,6 @@ router.get('/:id', async (req: Request, res: Response): Promise<void> => {
   }
 });
 
-// POST /api/v1/products (Supplier Create Product)
 router.post(
   '/',
   requireAuth,
@@ -256,7 +257,7 @@ router.post(
     try {
       const shop = await prisma.shop.findUnique({
         where: { ownerId: req.user!.userId },
-        select: { id: true },
+        select: { id: true, isVerified: true },
       });
 
       if (!shop) {
@@ -323,7 +324,9 @@ router.post(
 
       res.status(201).json({
         success: true,
-        message: 'Product added successfully.',
+        message: shop.isVerified
+          ? 'Product added and is now live.'
+          : 'Product saved! It will go live automatically once Admin approves your shop.',
         data: { product },
       });
     } catch (error) {
@@ -336,7 +339,6 @@ router.post(
   }
 );
 
-// PATCH /api/v1/products/:id (Supplier Update Own Product)
 router.patch(
   '/:id',
   requireAuth,
@@ -426,7 +428,6 @@ router.patch(
   }
 );
 
-// DELETE /api/v1/products/:id (Supplier Delete Own Product)
 router.delete(
   '/:id',
   requireAuth,
@@ -472,7 +473,6 @@ router.delete(
   }
 );
 
-// POST /api/v1/products/:id/reviews (Authenticated User Review)
 router.post(
   '/:id/reviews',
   requireAuth,
