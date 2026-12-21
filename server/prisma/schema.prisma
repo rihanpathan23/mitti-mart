@@ -91,6 +91,7 @@ model Shop {
   latitude         Float
   longitude        Float
   imageUrl         String?
+  upiQrUrl         String?
   supportsPickup   Boolean  @default(true)
   supportsDelivery Boolean  @default(true)
   deliveryRadiusKm Float    @default(10)
@@ -134,20 +135,21 @@ model Product {
 }
 
 model Order {
-  id                String          @id @default(cuid())
-  orderNumber       String          @unique
-  customerId        String
-  totalAmount       Float
-  paymentMethod     PaymentMethod   @default(COD)
-  paymentStatus     PaymentStatus   @default(PENDING)
-  fulfillmentType   FulfillmentType @default(DELIVERY)
-  shippingAddress   String?
-  customerPhone     String
-  notes             String?
-  razorpayOrderId   String?
-  razorpayPaymentId String?
-  createdAt         DateTime        @default(now())
-  updatedAt         DateTime        @updatedAt
+  id                   String          @id @default(cuid())
+  orderNumber          String          @unique
+  customerId           String
+  totalAmount          Float
+  paymentMethod        PaymentMethod   @default(COD)
+  paymentStatus        PaymentStatus   @default(PENDING)
+  fulfillmentType      FulfillmentType @default(DELIVERY)
+  shippingAddress      String?
+  customerPhone        String
+  notes                String?
+  paymentScreenshotUrl String?
+  razorpayOrderId      String?
+  razorpayPaymentId    String?
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @updatedAt
 
   customer User        @relation(fields: [customerId], references: [id])
   items    OrderItem[]
@@ -156,15 +158,16 @@ model Order {
 }
 
 model OrderItem {
-  id        String          @id @default(cuid())
-  orderId   String
-  productId String
-  shopId    String
-  quantity  Int
-  unitPrice Float
-  status    OrderItemStatus @default(PENDING)
-  createdAt DateTime        @default(now())
-  updatedAt DateTime        @updatedAt
+  id                   String          @id @default(cuid())
+  orderId              String
+  productId            String
+  shopId               String
+  quantity             Int
+  unitPrice            Float
+  status               OrderItemStatus @default(PENDING)
+  expectedDeliveryDate String?
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @updatedAt
 
   order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
   product Product @relation(fields: [productId], references: [id])
