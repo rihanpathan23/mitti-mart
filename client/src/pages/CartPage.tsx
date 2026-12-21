@@ -1,15 +1,17 @@
-import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight,
   CheckCircle2,
   ExternalLink,
+  ImagePlus,
   Lock,
   MapPin,
   Minus,
   Navigation,
   Phone,
   Plus,
+  QrCode,
   ShieldCheck,
   ShoppingBag,
   Store,
@@ -31,6 +33,7 @@ interface CartShopInfo {
   city?: string;
   address?: string;
   phone?: string;
+  upiQrUrl?: string | null;
   latitude?: number;
   longitude?: number;
 }
@@ -57,6 +60,57 @@ interface CartContextLike {
 interface ProductWithShopResponse {
   id: string;
   shop?: CartShopInfo | null;
+}
+
+const MAX_SCREENSHOT_BYTES = 10 * 1024 * 1024;
+
+async function optimizeScreenshotToDataUrl(file: File): Promise<string> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('Please upload a valid image file for payment proof.');
+  }
+  if (file.size > MAX_SCREENSHOT_BYTES) {
+    throw new Error('Payment screenshot must be under 10 MB.');
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Failed to read payment screenshot.'));
+      el.src = objectUrl;
+    });
+
+    const maxDim = 1080;
+    let { width, height } = img;
+    if (width > maxDim || height > maxDim) {
+      if (width >= height) {
+        height = Math.round((height * maxDim) / width);
+        width = maxDim;
+      } else {
+        width = Math.round((width * maxDim) / height);
+        height = maxDim;
+      }
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Could not process screenshot.');
+
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, width, height);
+
+    let dataUrl = canvas.toDataURL('image/webp', 0.8);
+    if (!dataUrl.startsWith('data:image/webp')) {
+      dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+    }
+    return dataUrl;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
 }
 
 function normalizeCartItem(raw: unknown): NormalizedCartItem | null {
@@ -122,7 +176,6 @@ export default function CartPage() {
       .filter((item): item is NormalizedCartItem => item !== null);
   }, [cartApi.items]);
 
-  // Auto-resolve shop details if any cart item is missing coordinates/address
   const [resolvedShopMap, setResolvedShopMap] = useState<Record<string, CartShopInfo>>({});
   const [loadingShops, setLoadingShops] = useState(false);
 
@@ -130,7 +183,10 @@ export default function CartPage() {
     const missingShopItems = rawItems.filter(
       (item) =>
         !resolvedShopMap[item.productId] &&
-        (!item.shop || !item.shop.address || item.shop.latitude === undefined)
+        (!item.shop ||
+          !item.shop.address ||
+          item.shop.latitude === undefined ||
+          item.shop.upiQrUrl === undefined)
     );
 
     if (missingShopItems.length === 0) return;
@@ -154,9 +210,7 @@ export default function CartPage() {
           setResolvedShopMap((prev) => ({ ...prev, ...nextMap }));
         }
       })
-      .catch(() => {
-        // Non-blocking fallback
-      })
+      .catch(() => {})
       .finally(() => {
         if (active) setLoadingShops(false);
       });
@@ -182,8 +236,7 @@ export default function CartPage() {
     [items]
   );
 
-  // Deduplicated shops in cart for Store Pickup Google Maps directions
-  const pickupShops = useMemo<CartShopInfo[]>(() => {
+  const cartShops = useMemo<CartShopInfo[]>(() => {
     const map = new Map<string, CartShopInfo>();
     for (const item of items) {
       if (item.shop) {
@@ -196,10 +249,17 @@ export default function CartPage() {
     return Array.from(map.values());
   }, [items]);
 
+  const shopsWithQr = useMemo(
+    () => cartShops.filter((s) => Boolean(s.upiQrUrl)),
+    [cartShops]
+  );
+
   const [fulfillmentType, setFulfillmentType] = useState<FulfillmentType>('DELIVERY');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('COD');
   const [customerPhone, setCustomerPhone] = useState(user?.phone || '');
   const [deliveryAddress, setDeliveryAddress] = useState(user?.address || '');
+  const [paymentScreenshotUrl, setPaymentScreenshotUrl] = useState('');
+  const [optimizingScreenshot, setOptimizingScreenshot] = useState(false);
 
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [mapsModalShop, setMapsModalShop] = useState<CartShopInfo | null>(null);
@@ -236,13 +296,26 @@ export default function CartPage() {
   const handleSelectPickup = () => {
     setFulfillmentType('PICKUP');
     setError(null);
-    // Trigger Google Maps permission prompt right away for the shop location
-    if (pickupShops.length > 0) {
-      setMapsModalShop(pickupShops[0]);
+    if (cartShops.length > 0) {
+      setMapsModalShop(cartShops[0]);
     } else if (items.length > 0) {
-      setMapsModalShop({
-        name: items[0].name,
-      });
+      setMapsModalShop({ name: items[0].name });
+    }
+  };
+
+  const handleScreenshotUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setOptimizingScreenshot(true);
+    setError(null);
+    try {
+      const optimized = await optimizeScreenshotToDataUrl(file);
+      setPaymentScreenshotUrl(optimized);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to process payment screenshot.');
+    } finally {
+      setOptimizingScreenshot(false);
+      e.target.value = '';
     }
   };
 
@@ -250,7 +323,6 @@ export default function CartPage() {
     if (!mapsModalShop) return;
     let targetShop = mapsModalShop;
 
-    // Fetch exact coordinates if not already present
     if (
       (targetShop.latitude === undefined || targetShop.longitude === undefined) &&
       (targetShop.slug || targetShop.id)
@@ -264,7 +336,6 @@ export default function CartPage() {
           targetShop = { ...targetShop, ...res.data.shop };
         }
       } catch {
-        // Fallback to address/city search query
       } finally {
         setResolvingMap(false);
       }
@@ -289,6 +360,11 @@ export default function CartPage() {
       return;
     }
 
+    if (fulfillmentType === 'DELIVERY' && paymentMethod === 'UPI' && !paymentScreenshotUrl) {
+      setError('Please scan the seller UPI QR and upload your payment screenshot.');
+      return;
+    }
+
     setShowConfirmModal(true);
   };
 
@@ -296,7 +372,7 @@ export default function CartPage() {
     setPlacingOrder(true);
     setError(null);
 
-    const shopsSnapshot = [...pickupShops];
+    const shopsSnapshot = [...cartShops];
 
     try {
       const cleanAddress =
@@ -305,6 +381,10 @@ export default function CartPage() {
       const res = await api.post<{ order?: { orderNumber?: string } }>('/orders', {
         fulfillmentType,
         paymentMethod: fulfillmentType === 'PICKUP' ? 'COD' : paymentMethod,
+        paymentScreenshotUrl:
+          fulfillmentType === 'DELIVERY' && paymentMethod === 'UPI'
+            ? paymentScreenshotUrl
+            : undefined,
         customerPhone: customerPhone.trim(),
         shippingAddress: cleanAddress,
         deliveryAddress: cleanAddress,
@@ -315,6 +395,7 @@ export default function CartPage() {
       });
 
       cartApi.clearCart?.();
+      setPaymentScreenshotUrl('');
       setShowConfirmModal(false);
       setPlacedOrder({
         orderNumber: res.data.order?.orderNumber,
@@ -342,7 +423,6 @@ export default function CartPage() {
     );
   }
 
-  // Strict Login Gate for Cart & Ordering
   if (!isAuthenticated) {
     return (
       <div className="mx-auto max-w-xl px-4 py-16 text-center sm:px-6">
@@ -375,7 +455,6 @@ export default function CartPage() {
     );
   }
 
-  // Order Success State
   if (placedOrder) {
     return (
       <div className="mx-auto max-w-xl px-4 py-14 text-center sm:px-6">
@@ -392,7 +471,7 @@ export default function CartPage() {
           <p className="mt-2 text-sm text-ink-600">
             {placedOrder.fulfillmentType === 'PICKUP'
               ? 'Your Store Pickup order is confirmed. Open the exact shop location in Google Maps below.'
-              : 'Your order has been shared with the local artisan for delivery.'}
+              : 'Your order has been shared with the local artisan. Check My Orders for expected delivery date.'}
           </p>
 
           {placedOrder.fulfillmentType === 'PICKUP' && placedOrder.shops.length > 0 && (
@@ -441,7 +520,6 @@ export default function CartPage() {
           </div>
         </div>
 
-        {/* Google Maps Permission Modal */}
         {mapsModalShop && (
           <div
             className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
@@ -505,7 +583,6 @@ export default function CartPage() {
     );
   }
 
-  // Empty Cart State
   if (items.length === 0) {
     return (
       <div className="mx-auto max-w-xl px-4 py-16 text-center sm:px-6">
@@ -548,7 +625,6 @@ export default function CartPage() {
       )}
 
       <div className="mt-6 grid gap-6 lg:grid-cols-3">
-        {/* Left: Cart Items List */}
         <div className="space-y-3 lg:col-span-2">
           {items.map((item) => (
             <div
@@ -623,14 +699,12 @@ export default function CartPage() {
           ))}
         </div>
 
-        {/* Right: Checkout Form */}
         <form
           onSubmit={handleCheckoutSubmit}
           className="h-fit rounded-3xl border border-slate-200 bg-surface p-6 shadow-sm"
         >
           <h2 className="text-lg font-extrabold text-ink-900">Checkout Details</h2>
 
-          {/* Fulfillment Mode Toggle */}
           <div className="mt-4">
             <label className="mb-2 block text-xs font-semibold uppercase tracking-wide text-ink-600">
               How would you like to receive your order?
@@ -667,7 +741,6 @@ export default function CartPage() {
             </div>
           </div>
 
-          {/* Store Pickup Direct Shop Location Card (NO COD / Payment Options) */}
           {fulfillmentType === 'PICKUP' && (
             <div className="mt-4 rounded-2xl border border-brand-200 bg-brand-50/60 p-4">
               <div className="flex items-start gap-2">
@@ -682,10 +755,10 @@ export default function CartPage() {
               </div>
 
               <div className="mt-3 space-y-2 border-t border-brand-200/70 pt-3">
-                {loadingShops && pickupShops.length === 0 ? (
+                {loadingShops && cartShops.length === 0 ? (
                   <p className="text-xs font-semibold text-brand-700">Loading shop location...</p>
-                ) : pickupShops.length > 0 ? (
-                  pickupShops.map((shop, idx) => (
+                ) : cartShops.length > 0 ? (
+                  cartShops.map((shop, idx) => (
                     <div
                       key={`${shop.id || shop.name || idx}`}
                       className="flex flex-col gap-2 rounded-xl bg-white p-3 shadow-2xs"
@@ -727,7 +800,6 @@ export default function CartPage() {
             </div>
           )}
 
-          {/* Contact Phone */}
           <div className="mt-4">
             <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-ink-600">
               Mobile Number
@@ -745,7 +817,6 @@ export default function CartPage() {
             </div>
           </div>
 
-          {/* Delivery-Only Fields: Address & Payment Method */}
           {fulfillmentType === 'DELIVERY' && (
             <>
               <div className="mt-4">
@@ -769,7 +840,10 @@ export default function CartPage() {
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    onClick={() => setPaymentMethod('COD')}
+                    onClick={() => {
+                      setPaymentMethod('COD');
+                      setError(null);
+                    }}
                     className={`rounded-xl border px-3 py-2 text-xs font-extrabold transition ${
                       paymentMethod === 'COD'
                         ? 'border-brand-600 bg-brand-50 text-brand-700'
@@ -780,21 +854,99 @@ export default function CartPage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setPaymentMethod('UPI')}
+                    onClick={() => {
+                      setPaymentMethod('UPI');
+                      setError(null);
+                    }}
                     className={`rounded-xl border px-3 py-2 text-xs font-extrabold transition ${
                       paymentMethod === 'UPI'
                         ? 'border-brand-600 bg-brand-50 text-brand-700'
                         : 'border-slate-200 text-ink-600 hover:border-slate-300'
                     }`}
                   >
-                    UPI / Pay Direct
+                    Pay with UPI QR
                   </button>
                 </div>
               </div>
+
+              {paymentMethod === 'UPI' && (
+                <div className="mt-4 space-y-3 rounded-2xl border border-gold-300 bg-gold-50/50 p-4">
+                  <div className="flex items-center gap-2 text-xs font-extrabold text-ink-900">
+                    <QrCode className="h-4 w-4 text-gold-600" />
+                    Scan Seller UPI QR &amp; Upload Screenshot
+                  </div>
+
+                  {loadingShops && shopsWithQr.length === 0 ? (
+                    <p className="text-xs text-ink-600">Loading seller UPI QR...</p>
+                  ) : shopsWithQr.length > 0 ? (
+                    <div className="space-y-3">
+                      {shopsWithQr.map((shop, idx) => (
+                        <div
+                          key={`${shop.id || idx}`}
+                          className="rounded-xl border border-slate-200 bg-white p-3 text-center"
+                        >
+                          <p className="text-xs font-extrabold text-ink-900">{shop.name}</p>
+                          <img
+                            src={shop.upiQrUrl!}
+                            alt={`${shop.name || 'Seller'} UPI QR`}
+                            className="mx-auto mt-2 max-h-48 w-full object-contain"
+                          />
+                          <p className="mt-1.5 text-[11px] font-semibold text-brand-700">
+                            Pay ₹{subtotal} directly to the seller
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="rounded-xl bg-white p-3 text-xs text-amber-800">
+                      This seller has not uploaded a UPI QR yet. You can choose Cash on Delivery or
+                      contact the seller directly.
+                    </p>
+                  )}
+
+                  <div>
+                    <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-wide text-ink-700">
+                      Upload Payment Screenshot (Required)
+                    </label>
+                    <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border-2 border-dashed border-brand-300 bg-white px-3 py-2.5 text-xs font-bold text-brand-700 hover:bg-brand-50">
+                      <ImagePlus className="h-4 w-4" />
+                      {optimizingScreenshot
+                        ? 'Processing Screenshot...'
+                        : paymentScreenshotUrl
+                          ? 'Change Payment Screenshot'
+                          : 'Upload Payment Screenshot'}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        disabled={optimizingScreenshot}
+                        onChange={(e) => void handleScreenshotUpload(e)}
+                        className="hidden"
+                      />
+                    </label>
+
+                    {paymentScreenshotUrl && (
+                      <div className="relative mt-2.5 overflow-hidden rounded-xl border border-slate-200 bg-white p-1.5">
+                        <img
+                          src={paymentScreenshotUrl}
+                          alt="Payment screenshot preview"
+                          className="mx-auto max-h-36 w-full object-contain"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setPaymentScreenshotUrl('')}
+                          aria-label="Remove payment screenshot"
+                          className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-white hover:bg-red-600"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             </>
           )}
 
-          {/* Price Summary */}
           <div className="mt-5 space-y-2 border-t border-slate-100 pt-4 text-sm">
             <div className="flex justify-between text-ink-600">
               <span>Items Subtotal</span>
@@ -812,7 +964,7 @@ export default function CartPage() {
 
           <button
             type="submit"
-            disabled={placingOrder}
+            disabled={placingOrder || optimizingScreenshot}
             className="mt-5 w-full rounded-xl bg-gold-500 py-3 text-sm font-extrabold text-ink-900 shadow-sm transition hover:bg-gold-600 hover:text-white disabled:opacity-60"
           >
             {fulfillmentType === 'PICKUP'
@@ -822,7 +974,6 @@ export default function CartPage() {
         </form>
       </div>
 
-      {/* Order Confirmation Modal */}
       {showConfirmModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
@@ -864,7 +1015,7 @@ export default function CartPage() {
                 <div className="flex justify-between">
                   <span>Payment:</span>
                   <span className="font-bold text-ink-900">
-                    {paymentMethod === 'COD' ? 'Cash on Delivery' : 'UPI / Direct'}
+                    {paymentMethod === 'COD' ? 'Cash on Delivery' : 'UPI QR (Screenshot Attached)'}
                   </span>
                 </div>
               )}
@@ -896,7 +1047,6 @@ export default function CartPage() {
         </div>
       )}
 
-      {/* Google Maps Permission Modal */}
       {mapsModalShop && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
