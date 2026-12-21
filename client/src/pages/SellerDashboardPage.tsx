@@ -232,6 +232,10 @@ export default function SellerDashboardPage() {
   const [savingOrderId, setSavingOrderId] = useState<string | null>(null);
   const [viewingPaymentUrl, setViewingPaymentUrl] = useState<string | null>(null);
 
+  const activeOrdersCount = orderItems.filter(
+    (item) => item.status !== 'DELIVERED' && item.status !== 'CANCELLED'
+  ).length;
+
   const hydrateShopForm = (s: SellerShop) => {
     setShopName(s.name || '');
     setShopCity(s.city || 'Kopargaon');
@@ -608,12 +612,14 @@ export default function SellerDashboardPage() {
             : item
         )
       );
-      setNotice({
-        type: 'success',
-        text: dateVal
-          ? `Order updated to ${status} (Expected delivery: ${dateVal}).`
-          : `Order status updated to ${status}.`,
-      });
+      if (status !== 'DELIVERED') {
+        setNotice({
+          type: 'success',
+          text: dateVal
+            ? `Order updated to ${status} (Expected delivery: ${dateVal}).`
+            : `Order status updated to ${status}.`,
+        });
+      }
     } catch (err) {
       setNotice({
         type: 'error',
@@ -667,7 +673,7 @@ export default function SellerDashboardPage() {
             </h1>
             <p className="mt-1 text-xs text-brand-100 sm:text-sm">
               {shop
-                ? `${shop.city} • ${products.length} products • ${orderItems.length} orders`
+                ? `${shop.city} • ${products.length} products • ${activeOrdersCount} active orders`
                 : 'Save your Shop Profile first to start listing products.'}
             </p>
             {shop && shop.isVerified && (
@@ -704,7 +710,7 @@ export default function SellerDashboardPage() {
               }`}
             >
               <ShoppingBag className="h-3.5 w-3.5" />
-              Orders ({orderItems.length})
+              {activeOrdersCount > 0 ? `Orders (${activeOrdersCount})` : 'Orders'}
             </button>
             <button
               type="button"
