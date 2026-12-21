@@ -19,6 +19,8 @@ import { useCart } from '../context/CartContext';
 
 interface ExploreShop {
   id: string;
+  ownerId?: string;
+  owner?: { id?: string; name?: string };
   name: string;
   slug: string;
   description?: string | null;
@@ -28,6 +30,7 @@ interface ExploreShop {
   latitude: number;
   longitude: number;
   imageUrl?: string | null;
+  upiQrUrl?: string | null;
   isVerified?: boolean;
   isActive?: boolean;
   supportsPickup?: boolean;
@@ -40,6 +43,7 @@ interface ExploreShop {
 
 interface ExploreProduct {
   id: string;
+  shopId?: string;
   name: string;
   slug?: string;
   description?: string | null;
@@ -94,8 +98,24 @@ function computeDistanceKm(lat1: number, lng1: number, lat2: number, lng2: numbe
   return Number((R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))).toFixed(1));
 }
 
+function isOwnShop(shop: ExploreShop, userId?: string, userShopId?: string): boolean {
+  if (!userId && !userShopId) return false;
+  if (userShopId && shop.id === userShopId) return true;
+  if (userId && (shop.ownerId === userId || shop.owner?.id === userId)) return true;
+  return false;
+}
+
+function isOwnProduct(product: ExploreProduct, userId?: string, userShopId?: string): boolean {
+  if (!userId && !userShopId) return false;
+  if (userShopId && (product.shopId === userShopId || product.shop?.id === userShopId)) return true;
+  if (userId && (product.shop?.ownerId === userId || product.shop?.owner?.id === userId)) {
+    return true;
+  }
+  return false;
+}
+
 export default function ExplorePage() {
-  const { isAuthenticated } = useAuth();
+  const { user, isAuthenticated } = useAuth();
   const cartApi = useCart() as {
     addItem?: (product: unknown, qty?: number) => void;
     addToCart?: (product: unknown, qty?: number) => void;
@@ -126,7 +146,6 @@ export default function ExplorePage() {
 
   const fetchSeqRef = useRef(0);
 
-  // Sync local state when URL searchParams change (e.g. clicking category from HomePage)
   useEffect(() => {
     const urlCat = searchParams.get('category') || '';
     const urlSearch = searchParams.get('search') || searchParams.get('q') || '';
@@ -160,12 +179,10 @@ export default function ExplorePage() {
     );
   }, []);
 
-  // Load GPS once passively on mount
   useEffect(() => {
     requestGps(false);
   }, [requestGps]);
 
-  // Fetch categories once
   useEffect(() => {
     let active = true;
     api
@@ -181,7 +198,6 @@ export default function ExplorePage() {
     };
   }, []);
 
-  // Fetch products & shops cleanly (no hard distance cutoff so All-India items always show)
   useEffect(() => {
     const reqId = ++fetchSeqRef.current;
     setLoading(true);
@@ -220,12 +236,14 @@ export default function ExplorePage() {
       });
   }, [coords]);
 
-  // Instant client-side filtering & sorting (zero wait when switching categories or searching!)
   const filteredProducts = useMemo(() => {
     const q = appliedSearch.trim().toLowerCase();
     const catSlug = selectedCategory.trim().toLowerCase();
+    const currentUserId = user?.id;
+    const currentUserShopId = user?.shop?.id;
 
     const list = products
+      .filter((p) => !isOwnProduct(p, currentUserId, currentUserShopId))
       .map((p) => {
         const computedDist =
           p.distanceKm ??
@@ -273,12 +291,15 @@ export default function ExplorePage() {
       }
       return 0;
     });
-  }, [products, appliedSearch, selectedCategory, sortBy, coords]);
+  }, [products, appliedSearch, selectedCategory, sortBy, coords, user]);
 
   const filteredShops = useMemo(() => {
     const q = appliedSearch.trim().toLowerCase();
+    const currentUserId = user?.id;
+    const currentUserShopId = user?.shop?.id;
 
     const list = shops
+      .filter((s) => !isOwnShop(s, currentUserId, currentUserShopId))
       .map((s) => ({
         ...s,
         distanceKm:
@@ -298,7 +319,7 @@ export default function ExplorePage() {
       );
     }
     return list;
-  }, [shops, appliedSearch, sortBy, coords]);
+  }, [shops, appliedSearch, sortBy, coords, user]);
 
   const updateUrlParams = (nextCat: string, nextSearch: string, nextTab: ViewMode) => {
     const params = new URLSearchParams();
@@ -365,7 +386,6 @@ export default function ExplorePage() {
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
-      {/* Top Discovery Hero */}
       <div className="rounded-3xl bg-gradient-to-r from-ink-900 via-brand-700 to-brand-600 p-6 text-white shadow-md sm:p-8">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
@@ -397,7 +417,6 @@ export default function ExplorePage() {
 
       <p className="mt-3 text-xs font-semibold text-brand-700">{gpsStatus}</p>
 
-      {/* Search & Controls Bar */}
       <div className="mt-3 rounded-2xl border border-slate-200 bg-surface p-3.5 shadow-sm">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
           <form onSubmit={handleSearchSubmit} className="flex flex-1 gap-2">
@@ -479,7 +498,6 @@ export default function ExplorePage() {
         </div>
       </div>
 
-      {/* Category Filter Strip */}
       <div className="mt-4 flex gap-2 overflow-x-auto pb-2">
         <button
           type="button"
@@ -490,7 +508,7 @@ export default function ExplorePage() {
               : 'border-slate-200 bg-surface text-ink-700 hover:border-brand-300'
           }`}
         >
-          🇮🇳 All Categories
+          All Categories
         </button>
         {categories.map((cat) => {
           const isActive = selectedCategory === cat.slug;
@@ -511,14 +529,12 @@ export default function ExplorePage() {
         })}
       </div>
 
-      {/* Error Message */}
       {error && (
         <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-600">
           {error}
         </div>
       )}
 
-      {/* Results Grid */}
       {loading ? (
         <div className="mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
           {[1, 2, 3, 4].map((n) => (
@@ -629,7 +645,6 @@ export default function ExplorePage() {
                       )}
                     </div>
 
-                    {/* Action Buttons — Login Required for Ordering */}
                     <div className="mt-auto pt-4">
                       {!isAuthenticated ? (
                         <Link
