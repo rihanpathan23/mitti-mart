@@ -2,9 +2,11 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Calendar,
+  CalendarCheck,
   CheckCircle2,
   Clock,
   CreditCard,
+  Eye,
   LogIn,
   MapPin,
   MessageCircle,
@@ -13,24 +15,62 @@ import {
   ShoppingBag,
   Store,
   Truck,
+  X,
   XCircle,
 } from 'lucide-react';
 import { api, Order, OrderItemStatus } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 
-const STATUS_BADGE: Record<OrderItemStatus, { label: string; className: string }> = {
-  PENDING: { label: 'Pending Confirmation', className: 'bg-gold-50 text-gold-600 border-gold-500/30' },
-  CONFIRMED: { label: 'Confirmed', className: 'bg-brand-50 text-brand-700 border-brand-500/30' },
-  READY: { label: 'Ready for Pickup / Dispatch', className: 'bg-sky-50 text-sky-700 border-sky-200' },
-  DELIVERED: { label: 'Delivered', className: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
-  CANCELLED: { label: 'Cancelled', className: 'bg-red-50 text-red-600 border-red-200' },
+type OrderItemWithMeta = Order['items'][number] & {
+  expectedDeliveryDate?: string | null;
 };
+
+type OrderWithMeta = Omit<Order, 'items'> & {
+  paymentScreenshotUrl?: string | null;
+  items: OrderItemWithMeta[];
+};
+
+const STATUS_BADGE: Record<OrderItemStatus, { label: string; className: string }> = {
+  PENDING: {
+    label: 'Pending Confirmation',
+    className: 'bg-gold-50 text-gold-600 border-gold-500/30',
+  },
+  CONFIRMED: {
+    label: 'Confirmed',
+    className: 'bg-brand-50 text-brand-700 border-brand-500/30',
+  },
+  READY: {
+    label: 'Ready for Pickup / Dispatch',
+    className: 'bg-sky-50 text-sky-700 border-sky-200',
+  },
+  DELIVERED: {
+    label: 'Delivered',
+    className: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  },
+  CANCELLED: {
+    label: 'Cancelled',
+    className: 'bg-red-50 text-red-600 border-red-200',
+  },
+};
+
+function formatDeliveryDate(rawDate: string): string {
+  const parsed = new Date(`${rawDate}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) {
+    return rawDate;
+  }
+  return parsed.toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+}
 
 export default function OrdersPage() {
   const { isAuthenticated, loading: authLoading } = useAuth();
-  const [orders, setOrders] = useState<Order[]>([]);
+  const [orders, setOrders] = useState<OrderWithMeta[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [viewingProofUrl, setViewingProofUrl] = useState<string | null>(null);
 
   useEffect(() => {
     if (authLoading) return;
@@ -44,7 +84,7 @@ export default function OrdersPage() {
       setLoading(true);
       setError('');
       try {
-        const res = await api.get<{ orders: Order[] }>('/orders/my-orders');
+        const res = await api.get<{ orders: OrderWithMeta[] }>('/orders/my-orders');
         if (active) setOrders(res.data.orders || []);
       } catch (err) {
         if (active) setError(err instanceof Error ? err.message : 'Failed to load orders.');
@@ -78,7 +118,7 @@ export default function OrdersPage() {
           </div>
           <h1 className="mt-4 text-xl font-extrabold text-ink-900">Sign in to View Orders</h1>
           <p className="mt-1 text-sm text-ink-600">
-            Track your local artisan orders, pickup status, and seller contact details.
+            Track your local artisan orders, delivery dates, and seller contact details.
           </p>
           <Link
             to="/login"
@@ -99,7 +139,7 @@ export default function OrdersPage() {
         <div>
           <h1 className="text-2xl font-extrabold text-ink-900 sm:text-3xl">My Orders</h1>
           <p className="mt-1 text-xs text-ink-600 sm:text-sm">
-            Track live fulfillment status from each local seller
+            Track live fulfillment status and expected delivery dates from each local seller
           </p>
         </div>
         <Link
@@ -138,7 +178,6 @@ export default function OrdersPage() {
               key={order.id}
               className="overflow-hidden rounded-2xl border border-slate-200 bg-surface shadow-sm"
             >
-              {/* Order Header */}
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/80 px-5 py-4">
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
@@ -155,10 +194,20 @@ export default function OrdersPage() {
                     </span>
                     <span className="inline-flex items-center gap-1 rounded-lg bg-gold-50 px-2 py-0.5 text-[11px] font-semibold text-gold-600">
                       <CreditCard className="h-3 w-3" />
-                      {order.paymentMethod} ({order.paymentStatus})
+                      {order.paymentMethod === 'ONLINE' ? 'UPI QR Direct' : 'Cash on Delivery'}
                     </span>
+                    {order.paymentScreenshotUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setViewingProofUrl(order.paymentScreenshotUrl!)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100"
+                      >
+                        <Eye className="h-3 w-3" />
+                        Payment Proof
+                      </button>
+                    )}
                   </div>
-                  <p className="flex items-center gap-1.5 text-xs text-ink-600">
+                  <p className="flex flex-wrap items-center gap-1.5 text-xs text-ink-600">
                     <Calendar className="h-3.5 w-3.5" />
                     {new Date(order.createdAt).toLocaleDateString('en-IN', {
                       day: 'numeric',
@@ -179,7 +228,6 @@ export default function OrdersPage() {
                 </div>
               </div>
 
-              {/* Order Items */}
               <div className="divide-y divide-slate-100">
                 {order.items.map((item) => {
                   const badge = STATUS_BADGE[item.status] || STATUS_BADGE.PENDING;
@@ -211,18 +259,29 @@ export default function OrdersPage() {
                             {item.product?.name || 'Product'}
                           </h3>
                           <p className="text-xs text-ink-600">
-                            Qty: {item.quantity} ({item.product?.unit || 'unit'}) × ₹{item.unitPrice}{' '}
-                            = <span className="font-bold text-ink-900">₹{item.quantity * item.unitPrice}</span>
+                            Qty: {item.quantity} ({item.product?.unit || 'unit'}) × ₹
+                            {item.unitPrice} ={' '}
+                            <span className="font-bold text-ink-900">
+                              ₹{item.quantity * item.unitPrice}
+                            </span>
                           </p>
-                          {item.shop && (
-                            <Link
-                              to={`/shop/${item.shop.slug}`}
-                              className="mt-0.5 inline-flex items-center gap-1 text-xs font-semibold text-brand-600 hover:text-brand-700"
-                            >
-                              <Store className="h-3 w-3" />
-                              {item.shop.name}
-                            </Link>
-                          )}
+                          <div className="mt-1 flex flex-wrap items-center gap-2">
+                            {item.shop && (
+                              <Link
+                                to={`/shop/${item.shop.slug}`}
+                                className="inline-flex items-center gap-1 text-xs font-semibold text-brand-600 hover:text-brand-700"
+                              >
+                                <Store className="h-3 w-3" />
+                                {item.shop.name}
+                              </Link>
+                            )}
+                            {item.expectedDeliveryDate && item.status !== 'CANCELLED' && (
+                              <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
+                                <CalendarCheck className="h-3 w-3" />
+                                Expected Delivery: {formatDeliveryDate(item.expectedDeliveryDate)}
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
 
@@ -252,7 +311,7 @@ export default function OrdersPage() {
                         {waNumber && (
                           <a
                             href={`https://wa.me/${waNumber}?text=${encodeURIComponent(
-                              `Namaste! Regarding my MITTI MART order ${order.orderNumber}.`
+                              `Hello ${item.shop?.name || 'Seller'}, I need an update regarding my MITTI MART order ${order.orderNumber}.`
                             )}`}
                             target="_blank"
                             rel="noreferrer"
@@ -269,6 +328,34 @@ export default function OrdersPage() {
               </div>
             </article>
           ))}
+        </div>
+      )}
+
+      {viewingProofUrl && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-surface p-5 shadow-2xl">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-base font-extrabold text-ink-900">Your UPI Payment Proof</h3>
+              <button
+                type="button"
+                onClick={() => setViewingProofUrl(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-ink-900"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mt-4 overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 p-2">
+              <img
+                src={viewingProofUrl}
+                alt="Uploaded payment proof"
+                className="max-h-[65vh] w-full object-contain"
+              />
+            </div>
+          </div>
         </div>
       )}
     </div>
