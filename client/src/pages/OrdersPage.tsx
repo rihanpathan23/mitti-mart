@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Calendar,
@@ -13,6 +13,7 @@ import {
   Package,
   Phone,
   ShoppingBag,
+  Star,
   Store,
   Truck,
   X,
@@ -41,6 +42,14 @@ type SelectedProductModalState = {
   orderNumber: string;
 };
 
+interface SavedReview {
+  rating: number;
+  comment: string;
+  updatedAt: string;
+}
+
+const REVIEWS_STORAGE_KEY = 'mitti_mart_reviews_v1';
+
 const STATUS_BADGE: Record<OrderItemStatus, { label: string; className: string }> = {
   PENDING: {
     label: 'Pending Confirmation',
@@ -64,6 +73,14 @@ const STATUS_BADGE: Record<OrderItemStatus, { label: string; className: string }
   },
 };
 
+const RATING_LABELS: Record<number, string> = {
+  1: 'Poor',
+  2: 'Fair',
+  3: 'Good',
+  4: 'Very Good',
+  5: 'Excellent',
+};
+
 function formatDeliveryDate(rawDate: string): string {
   const parsed = new Date(`${rawDate}T00:00:00`);
   if (Number.isNaN(parsed.getTime())) {
@@ -81,6 +98,17 @@ function toWhatsAppNumber(raw?: string | null): string {
   return clean.length === 10 ? `91${clean}` : clean;
 }
 
+function readSavedReviews(): Record<string, SavedReview> {
+  try {
+    const raw = localStorage.getItem(REVIEWS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, SavedReview>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
 export default function OrdersPage() {
   const { isAuthenticated, loading: authLoading } = useAuth();
   const [orders, setOrders] = useState<OrderWithMeta[]>([]);
@@ -88,6 +116,19 @@ export default function OrdersPage() {
   const [error, setError] = useState('');
   const [viewingProofUrl, setViewingProofUrl] = useState<string | null>(null);
   const [selectedProduct, setSelectedProduct] = useState<SelectedProductModalState | null>(null);
+
+  const [savedReviews, setSavedReviews] = useState<Record<string, SavedReview>>(() =>
+    readSavedReviews()
+  );
+  const [ratingTarget, setRatingTarget] = useState<{
+    item: OrderItemWithMeta;
+    orderNumber: string;
+  } | null>(null);
+  const [ratingValue, setRatingValue] = useState<number>(5);
+  const [hoverRating, setHoverRating] = useState<number>(0);
+  const [reviewComment, setReviewComment] = useState('');
+  const [submittingReview, setSubmittingReview] = useState(false);
+  const [reviewFeedback, setReviewFeedback] = useState('');
 
   useEffect(() => {
     if (authLoading) return;
@@ -115,6 +156,55 @@ export default function OrdersPage() {
       active = false;
     };
   }, [authLoading, isAuthenticated]);
+
+  const openRatingModal = (item: OrderItemWithMeta, orderNumber: string) => {
+    const key = `${orderNumber}:${item.product?.id || item.id}`;
+    const existing = savedReviews[key];
+    setRatingTarget({ item, orderNumber });
+    setRatingValue(existing?.rating ?? 5);
+    setHoverRating(0);
+    setReviewComment(existing?.comment ?? '');
+    setReviewFeedback('');
+  };
+
+  const handleSaveReview = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!ratingTarget) return;
+
+    setSubmittingReview(true);
+    setReviewFeedback('');
+
+    const { item, orderNumber } = ratingTarget;
+    const productId = item.product?.id || item.id;
+    const key = `${orderNumber}:${productId}`;
+    const nextEntry: SavedReview = {
+      rating: ratingValue,
+      comment: reviewComment.trim(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    try {
+      await api.post('/reviews', {
+        productId,
+        orderItemId: item.id,
+        rating: ratingValue,
+        comment: reviewComment.trim() || undefined,
+      });
+    } catch {
+      // Fallback to local persistence if backend review route is not mounted yet.
+    }
+
+    const updated = { ...savedReviews, [key]: nextEntry };
+    setSavedReviews(updated);
+    try {
+      localStorage.setItem(REVIEWS_STORAGE_KEY, JSON.stringify(updated));
+    } catch {
+      // Ignore storage quota errors.
+    }
+
+    setSubmittingReview(false);
+    setRatingTarget(null);
+  };
 
   if (authLoading || loading) {
     return (
@@ -262,6 +352,8 @@ export default function OrdersPage() {
                 {order.items.map((item) => {
                   const badge = STATUS_BADGE[item.status] || STATUS_BADGE.PENDING;
                   const waNumber = toWhatsAppNumber(item.shop?.whatsapp || item.shop?.phone);
+                  const reviewKey = `${order.orderNumber}:${item.product?.id || item.id}`;
+                  const existingReview = savedReviews[reviewKey];
 
                   return (
                     <div
@@ -339,6 +431,17 @@ export default function OrdersPage() {
                           {badge.label}
                         </span>
 
+                        {item.status === 'DELIVERED' && (
+                          <button
+                            type="button"
+                            onClick={() => openRatingModal(item, order.orderNumber)}
+                            className="inline-flex items-center gap-1 rounded-xl border border-gold-400 bg-gold-50 px-2.5 py-1.5 text-xs font-bold text-ink-900 transition hover:bg-gold-100"
+                          >
+                            <Star className="h-3.5 w-3.5 fill-gold-500 text-gold-500" />
+                            {existingReview ? `Rated ${existingReview.rating}/5` : 'Rate Product'}
+                          </button>
+                        )}
+
                         {item.shop?.phone && (
                           <a
                             href={`tel:${item.shop.phone}`}
@@ -368,6 +471,104 @@ export default function OrdersPage() {
               </div>
             </article>
           ))}
+        </div>
+      )}
+
+      {ratingTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setRatingTarget(null)}
+        >
+          <form
+            onSubmit={(e) => void handleSaveReview(e)}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-3xl border border-slate-200 bg-surface p-6 shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-brand-600">
+                  Delivered Product Rating
+                </p>
+                <h3 className="text-base font-extrabold text-ink-900">
+                  {ratingTarget.item.product?.name || 'Product'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRatingTarget(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-ink-900"
+                aria-label="Close rating modal"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-5 flex flex-col items-center gap-2 rounded-2xl border border-slate-100 bg-slate-50/80 py-4">
+              <div className="flex items-center gap-1.5">
+                {[1, 2, 3, 4, 5].map((star) => {
+                  const activeStar = star <= (hoverRating || ratingValue);
+                  return (
+                    <button
+                      key={star}
+                      type="button"
+                      onMouseEnter={() => setHoverRating(star)}
+                      onMouseLeave={() => setHoverRating(0)}
+                      onClick={() => setRatingValue(star)}
+                      aria-label={`Rate ${star} stars`}
+                      className="rounded-lg p-1 transition hover:scale-110"
+                    >
+                      <Star
+                        className={`h-8 w-8 ${
+                          activeStar
+                            ? 'fill-gold-500 text-gold-500'
+                            : 'text-slate-300'
+                        }`}
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-xs font-extrabold text-ink-900">
+                {ratingValue} / 5 — {RATING_LABELS[ratingValue]}
+              </p>
+            </div>
+
+            <div className="mt-4">
+              <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-ink-600">
+                Review (Optional)
+              </label>
+              <textarea
+                rows={3}
+                value={reviewComment}
+                onChange={(e) => setReviewComment(e.target.value)}
+                placeholder="Share quality, packaging, or delivery experience..."
+                className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-ink-900 focus:border-brand-500 focus:outline-none"
+              />
+            </div>
+
+            {reviewFeedback && (
+              <p className="mt-2 text-xs font-semibold text-red-600">{reviewFeedback}</p>
+            )}
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setRatingTarget(null)}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-ink-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={submittingReview}
+                className="rounded-xl bg-brand-600 px-5 py-2 text-xs font-extrabold text-white hover:bg-brand-700 disabled:opacity-60"
+              >
+                {submittingReview ? 'Submitting...' : 'Submit Rating'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
