@@ -407,12 +407,14 @@ export default function OrdersPage() {
                                 {item.shop.name}
                               </Link>
                             )}
-                            {item.expectedDeliveryDate && item.status !== 'CANCELLED' && (
-                              <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
-                                <CalendarCheck className="h-3 w-3" />
-                                Expected Delivery: {formatDeliveryDate(item.expectedDeliveryDate)}
-                              </span>
-                            )}
+                            {item.expectedDeliveryDate &&
+                              item.status !== 'CANCELLED' &&
+                              item.status !== 'DELIVERED' && (
+                                <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
+                                  <CalendarCheck className="h-3 w-3" />
+                                  Expected Delivery: {formatDeliveryDate(item.expectedDeliveryDate)}
+                                </span>
+                              )}
                           </div>
                         </div>
                       </div>
@@ -666,15 +668,17 @@ export default function OrdersPage() {
                     </Link>
                   </div>
                 )}
-                {modalItem.expectedDeliveryDate && modalItem.status !== 'CANCELLED' && (
-                  <div className="col-span-2">
-                    <p className="text-ink-600">Expected Delivery</p>
-                    <p className="mt-0.5 inline-flex items-center gap-1 font-bold text-emerald-700">
-                      <CalendarCheck className="h-3.5 w-3.5" />
-                      {formatDeliveryDate(modalItem.expectedDeliveryDate)}
-                    </p>
-                  </div>
-                )}
+                {modalItem.expectedDeliveryDate &&
+                  modalItem.status !== 'CANCELLED' &&
+                  modalItem.status !== 'DELIVERED' && (
+                    <div className="col-span-2">
+                      <p className="text-ink-600">Expected Delivery</p>
+                      <p className="mt-0.5 inline-flex items-center gap-1 font-bold text-emerald-700">
+                        <CalendarCheck className="h-3.5 w-3.5" />
+                        {formatDeliveryDate(modalItem.expectedDeliveryDate)}
+                      </p>
+                    </div>
+                  )}
               </div>
 
               <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
