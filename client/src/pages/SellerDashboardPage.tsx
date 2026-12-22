@@ -11,6 +11,7 @@ import {
   ImagePlus,
   MapPin,
   Package,
+  Phone,
   Plus,
   QrCode,
   ShoppingBag,
@@ -124,6 +125,14 @@ function getProductThumb(product: SellerProduct): string | null {
   return product.imageUrl || null;
 }
 
+function formatDialTelHref(rawPhone?: string | null): string | null {
+  if (!rawPhone) return null;
+  const digits = rawPhone.replace(/[^0-9]/g, '');
+  if (!digits) return null;
+  if (digits.length === 10) return `tel:+91${digits}`;
+  return `tel:+${digits}`;
+}
+
 async function optimizeImageToDataUrl(file: File, maxDimension = 1280): Promise<string> {
   if (!file.type.startsWith('image/')) {
     throw new Error(`"${file.name}" is not a valid image file.`);
@@ -229,6 +238,7 @@ export default function SellerDashboardPage() {
   const [savingProduct, setSavingProduct] = useState(false);
 
   const [deliveryDates, setDeliveryDates] = useState<Record<string, string>>({});
+  const [savedOrderIds, setSavedOrderIds] = useState<Record<string, boolean>>({});
   const [savingOrderId, setSavingOrderId] = useState<string | null>(null);
   const [viewingPaymentUrl, setViewingPaymentUrl] = useState<string | null>(null);
 
@@ -296,12 +306,15 @@ export default function SellerDashboardPage() {
         const list = d.orderItems || d.items || [];
         setOrderItems(list);
         const initialDates: Record<string, string> = {};
+        const initialSaved: Record<string, boolean> = {};
         for (const item of list) {
           if (item.expectedDeliveryDate) {
             initialDates[item.id] = item.expectedDeliveryDate;
+            initialSaved[item.id] = true;
           }
         }
         setDeliveryDates(initialDates);
+        setSavedOrderIds(initialSaved);
       } else {
         setOrderItems([]);
       }
@@ -596,7 +609,12 @@ export default function SellerDashboardPage() {
     }
   };
 
-  const handleUpdateOrder = async (itemId: string, status: string, expectedDate?: string) => {
+  const handleUpdateOrder = async (
+    itemId: string,
+    status: string,
+    expectedDate?: string,
+    markDateSaved = false
+  ) => {
     setSavingOrderId(itemId);
     setNotice(null);
     try {
@@ -612,6 +630,9 @@ export default function SellerDashboardPage() {
             : item
         )
       );
+      if (markDateSaved || dateVal) {
+        setSavedOrderIds((prev) => ({ ...prev, [itemId]: true }));
+      }
       if (status !== 'DELIVERED') {
         setNotice({
           type: 'success',
@@ -1105,6 +1126,10 @@ export default function SellerDashboardPage() {
                 const currentDate = deliveryDates[item.id] ?? item.expectedDeliveryDate ?? '';
                 const addressText = item.order?.shippingAddress || item.order?.deliveryAddress;
                 const isOnline = item.order?.paymentMethod === 'ONLINE';
+                const customerPhone =
+                  item.order?.customerPhone || item.order?.customer?.phone || '';
+                const telHref = formatDialTelHref(customerPhone);
+                const isDateSaved = Boolean(savedOrderIds[item.id]);
 
                 return (
                   <div
@@ -1130,11 +1155,30 @@ export default function SellerDashboardPage() {
                         </span>
                       </div>
 
-                      <p className="text-xs text-ink-600">
-                        Order #{item.order?.orderNumber || item.id.slice(0, 8)} •{' '}
-                        {item.order?.customer?.name || 'Customer'} ({item.order?.customerPhone || 'N/A'}) •{' '}
-                        {item.order?.fulfillmentType || 'DELIVERY'}
-                      </p>
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs text-ink-600">
+                        <span>
+                          Order #{item.order?.orderNumber || item.id.slice(0, 8)} •{' '}
+                          {item.order?.customer?.name || 'Customer'}
+                        </span>
+                        {customerPhone ? (
+                          <span className="inline-flex items-center gap-1">
+                            <span>({customerPhone})</span>
+                            {telHref && (
+                              <a
+                                href={telHref}
+                                aria-label={`Call ${item.order?.customer?.name || 'customer'}`}
+                                title={`Call ${customerPhone}`}
+                                className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-brand-50 text-brand-700 transition hover:bg-brand-600 hover:text-white"
+                              >
+                                <Phone className="h-3.5 w-3.5" />
+                              </a>
+                            )}
+                          </span>
+                        ) : (
+                          <span>(N/A)</span>
+                        )}
+                        <span>• {item.order?.fulfillmentType || 'DELIVERY'}</span>
+                      </div>
 
                       {addressText && (
                         <p className="text-xs text-slate-500">Address: {addressText}</p>
@@ -1158,9 +1202,11 @@ export default function SellerDashboardPage() {
                         <input
                           type="date"
                           value={currentDate}
-                          onChange={(e) =>
-                            setDeliveryDates((prev) => ({ ...prev, [item.id]: e.target.value }))
-                          }
+                          onChange={(e) => {
+                            const nextDate = e.target.value;
+                            setDeliveryDates((prev) => ({ ...prev, [item.id]: nextDate }));
+                            setSavedOrderIds((prev) => ({ ...prev, [item.id]: false }));
+                          }}
                           aria-label="Expected delivery date"
                           className="bg-transparent text-xs font-semibold text-ink-900 focus:outline-none"
                         />
@@ -1169,7 +1215,7 @@ export default function SellerDashboardPage() {
                       <select
                         value={currentStatus}
                         onChange={(e) =>
-                          void handleUpdateOrder(item.id, e.target.value, currentDate)
+                          void handleUpdateOrder(item.id, e.target.value, currentDate, false)
                         }
                         disabled={savingOrderId === item.id}
                         className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-ink-900"
@@ -1183,21 +1229,33 @@ export default function SellerDashboardPage() {
 
                       <button
                         type="button"
-                        disabled={savingOrderId === item.id}
+                        disabled={savingOrderId === item.id || isDateSaved}
                         onClick={() =>
                           void handleUpdateOrder(
                             item.id,
                             currentStatus === 'PENDING' ? 'CONFIRMED' : currentStatus,
-                            currentDate
+                            currentDate,
+                            true
                           )
                         }
-                        className="rounded-xl bg-brand-600 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-brand-700 disabled:opacity-60"
+                        className={`inline-flex items-center gap-1 rounded-xl px-3.5 py-2 text-xs font-extrabold transition ${
+                          isDateSaved
+                            ? 'cursor-default border border-emerald-200 bg-emerald-50 text-emerald-700'
+                            : 'bg-brand-600 text-white hover:bg-brand-700 disabled:opacity-60'
+                        }`}
                       >
-                        {savingOrderId === item.id
-                          ? 'Saving...'
-                          : currentStatus === 'PENDING'
-                            ? 'Approve'
-                            : 'Save Date'}
+                        {savingOrderId === item.id ? (
+                          'Saving...'
+                        ) : currentStatus === 'PENDING' ? (
+                          'Approve'
+                        ) : isDateSaved ? (
+                          <>
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            Saved
+                          </>
+                        ) : (
+                          'Save Date'
+                        )}
                       </button>
                     </div>
                   </div>
