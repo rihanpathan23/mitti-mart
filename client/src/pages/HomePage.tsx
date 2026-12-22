@@ -326,7 +326,7 @@ export default function HomePage() {
       <div className="border-b border-slate-200 bg-surface">
         <div className="mx-auto max-w-7xl px-4 py-3 sm:px-6 lg:px-8">
           <form onSubmit={handleSearchSubmit} className="flex items-center gap-2">
-            <div className="relative flex-1">
+            <div className="relative min-w-0 flex-1">
               <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
@@ -381,14 +381,14 @@ export default function HomePage() {
       <div className="mx-auto max-w-7xl space-y-10 px-4 pt-7 sm:px-6 lg:px-8">
         <section>
           <div className="flex items-center justify-between gap-2">
-            <h1 className="text-xl font-extrabold text-ink-900 sm:text-2xl">
+            <h1 className="min-w-0 text-xl font-extrabold text-ink-900 sm:text-2xl">
               {activeTab.icon} {activeTab.label}{' '}
               <span className="text-sm font-bold text-brand-600">({sellers.length})</span>
             </h1>
 
             <Link
               to="/explore"
-              className="inline-flex items-center gap-1 text-xs font-bold text-brand-600 hover:text-brand-700 sm:text-sm"
+              className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-brand-600 hover:text-brand-700 sm:text-sm"
             >
               {t('nav.explore')} <ArrowRight className="h-4 w-4" />
             </Link>
@@ -425,9 +425,9 @@ export default function HomePage() {
                 return (
                   <div
                     key={seller.id}
-                    className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-surface p-5 shadow-sm transition hover:border-brand-500 hover:shadow-md"
+                    className="flex min-w-0 flex-col justify-between rounded-2xl border border-slate-200 bg-surface p-4 shadow-sm transition hover:border-brand-500 hover:shadow-md sm:p-5"
                   >
-                    <div>
+                    <div className="min-w-0">
                       <div className="flex items-start gap-3">
                         <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-brand-50 text-brand-700">
                           {seller.imageUrl ? (
@@ -441,15 +441,15 @@ export default function HomePage() {
                           )}
                         </div>
                         <div className="min-w-0 flex-1">
-                          <h2 className="flex items-center gap-1 truncate text-base font-extrabold text-ink-900">
-                            {seller.name}
+                          <h2 className="flex items-center gap-1 text-base font-extrabold text-ink-900">
+                            <span className="truncate">{seller.name}</span>
                             {seller.isVerified && (
                               <BadgeCheck className="h-4 w-4 shrink-0 text-brand-600" />
                             )}
                           </h2>
-                          <p className="mt-0.5 flex items-center gap-1 text-xs text-ink-600">
-                            <MapPin className="h-3.5 w-3.5 shrink-0 text-gold-600" />
-                            <span className="truncate">
+                          <p className="mt-0.5 flex items-start gap-1 text-xs text-ink-600">
+                            <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-gold-600" />
+                            <span className="break-words line-clamp-2">
                               {seller.address}, {seller.city}
                             </span>
                           </p>
@@ -457,7 +457,7 @@ export default function HomePage() {
                       </div>
 
                       {seller.description && (
-                        <p className="mt-3 line-clamp-2 text-xs text-ink-600">
+                        <p className="mt-3 break-words line-clamp-2 text-xs text-ink-600">
                           {seller.description}
                         </p>
                       )}
@@ -484,30 +484,32 @@ export default function HomePage() {
                       </div>
                     </div>
 
-                    <div className="mt-4 flex items-center gap-2 border-t border-slate-100 pt-3">
-                      <a
-                        href={`tel:${seller.phone}`}
-                        className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-ink-900 hover:border-brand-500 hover:text-brand-700"
-                      >
-                        <Phone className="h-3.5 w-3.5 text-brand-600" />
-                        Call
-                      </a>
-                      {waNumber && (
+                    <div className="mt-4 flex flex-col gap-2 border-t border-slate-100 pt-3 sm:flex-row sm:items-center">
+                      <div className="flex items-center gap-2">
                         <a
-                          href={`https://wa.me/${waNumber}?text=${encodeURIComponent(
-                            `Hello ${seller.name}, I saw your shop on MITTI MART and I need more information about your products.`
-                          )}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-ink-900 hover:border-brand-500 hover:text-brand-700"
+                          href={`tel:${seller.phone}`}
+                          className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-ink-900 hover:border-brand-500 hover:text-brand-700 sm:flex-initial"
                         >
-                          <MessageCircle className="h-3.5 w-3.5 text-gold-600" />
-                          WhatsApp
+                          <Phone className="h-3.5 w-3.5 text-brand-600" />
+                          Call
                         </a>
-                      )}
+                        {waNumber && (
+                          <a
+                            href={`https://wa.me/${waNumber}?text=${encodeURIComponent(
+                              `Hello ${seller.name}, I saw your shop on MITTI MART and I need more information about your products.`
+                            )}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-ink-900 hover:border-brand-500 hover:text-brand-700 sm:flex-initial"
+                          >
+                            <MessageCircle className="h-3.5 w-3.5 text-gold-600" />
+                            WhatsApp
+                          </a>
+                        )}
+                      </div>
                       <Link
                         to={`/shop/${seller.slug}`}
-                        className="ml-auto inline-flex items-center rounded-xl bg-brand-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-brand-700"
+                        className="inline-flex w-full items-center justify-center rounded-xl bg-brand-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-brand-700 sm:ml-auto sm:w-auto"
                       >
                         {t('common.viewShop')} →
                       </Link>
@@ -533,7 +535,7 @@ export default function HomePage() {
                 return (
                   <div
                     key={product.id}
-                    className="flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-surface shadow-sm transition hover:border-brand-500 hover:shadow-md"
+                    className="flex min-w-0 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-surface shadow-sm transition hover:border-brand-500 hover:shadow-md"
                   >
                     <Link
                       to={`/shop/${product.shop?.slug || product.shopId}`}
@@ -553,13 +555,13 @@ export default function HomePage() {
                     </Link>
 
                     <div className="flex flex-1 flex-col justify-between p-4">
-                      <div>
+                      <div className="min-w-0">
                         <div className="flex items-center justify-between gap-2">
                           <span className="truncate text-[11px] font-semibold uppercase text-brand-600">
                             {product.category?.nameEn || activeTab.label}
                           </span>
                           {product.avgRating ? (
-                            <span className="inline-flex items-center gap-0.5 text-xs font-bold text-gold-600">
+                            <span className="inline-flex shrink-0 items-center gap-0.5 text-xs font-bold text-gold-600">
                               <Star className="h-3.5 w-3.5 fill-gold-500 text-gold-500" />
                               {product.avgRating}
                             </span>
