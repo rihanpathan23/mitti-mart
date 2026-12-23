@@ -47,6 +47,48 @@ const VERTICAL_PROFILES: ProfileEntry[] = [
     accent: 'gold',
   },
   {
+    id: 'ashokrao-rohamare',
+    sectionLabel: 'THE VISION FOR THE FUTURE',
+    name: 'Ashokrao Karbhari Rohamare',
+    title: 'Chairman, Kopargaon Taluka Education Society',
+    highlight: 'Under the Visionary Leadership of Ashokrao Karbhari Rohamare',
+    roleLabel: 'Chairman, Kopargaon Taluka Education Society',
+    description:
+      'The legacy of Late Sahakar Maharshi Shri K. B. Rohamare (Dada) continues to inspire generations. His vision of rural empowerment, education and self-reliance remains a guiding force for the institution.',
+    details: [
+      'Carrying this legacy forward, the present leadership under the chairmanship of Ashokrao Karbhari Rohamare envisions taking institutional initiatives beyond conventional boundaries and creating meaningful opportunities for the socio-economic development of the region.',
+      'Mitti Mart reflects this progressive vision by connecting local talent, traditional entrepreneurship and indigenous products with the opportunities of the digital economy.',
+      'It is a step towards building a self-reliant rural ecosystem where education, innovation and entrepreneurship work together for community development.',
+      'A legacy inherited. A vision strengthened. A future empowered.',
+    ],
+    imageUrl: '/images/chairman-ashokrao-rohamare.jpeg',
+    initials: 'AR',
+    accent: 'gold',
+  },
+  {
+    id: 'sanjeev-kulkarni',
+    sectionLabel: 'FROM VISION TO IMPLEMENTATION',
+    name: 'Adv. Sanjeev Kulkarni',
+    title: 'Secretary, Kopargaon Taluka Education Society',
+    highlight: 'The Institutional Commitment of Adv. Sanjeev Kulkarni',
+    roleLabel: 'Secretary, Kopargaon Taluka Education Society',
+    description:
+      'A vision becomes meaningful when it is translated into action. Under the institutional guidance and administrative leadership of Adv. Sanjeev Kulkarni, Secretary, Kopargaon Taluka Education Society, initiatives like Mitti Mart receive the direction and encouragement required to move from conceptualisation to practical implementation.',
+    details: [
+      'Mitti Mart represents this commitment by bringing together the academic expertise of faculty members, the technological capabilities of students and the entrepreneurial potential of local communities.',
+      'Facilitate the digital onboarding of local vendors and artisans.',
+      'Encourage students to participate in practical, experience-based learning.',
+      'Promote local products, traditional craftsmanship and women-led enterprises.',
+      'Build stronger connections between educational institutions and local businesses.',
+      'Create a sustainable model of community engagement and entrepreneurship.',
+      'The initiative demonstrates how institutional vision, administrative support and collaborative efforts can transform an idea into a meaningful community development project.',
+      'From vision to action, from institution to community – creating opportunities that make a difference.',
+    ],
+    imageUrl: '/images/secretary-sanjeev-kulkarni.jpeg',
+    initials: 'SK',
+    accent: 'brand',
+  },
+  {
     id: 'sandeep-rohamare',
     sectionLabel: "3. FROM THE MANAGING TRUSTEE'S DESK",
     name: 'Sandeep Dada Rohamare',
@@ -356,7 +398,7 @@ export default function AboutPage() {
           </div>
         </section>
 
-        {/* Vertical Sequence: K.B. Rohamare -> Sandeep Dada Rohamare -> Vijay Thange -> Jadhav Sir */}
+        {/* Vertical Sequence: K.B. Rohamare -> Ashokrao Rohamare -> Sanjeev Kulkarni -> Sandeep Dada Rohamare -> Vijay Thange -> Jadhav Sir */}
         <section className="space-y-6">
           {VERTICAL_PROFILES.map((person) => (
             <ExpandableVerticalCard key={person.id} item={person} />
