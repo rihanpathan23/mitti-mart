@@ -41,7 +41,8 @@ export default function App() {
               <Navbar />
               <main className="flex-1">
                 <Routes>
-                  <Route path="/" element={<HomePage />} />
+                  <Route path="/" element={<AboutPage />} />
+                  <Route path="/home" element={<HomePage />} />
                   <Route path="/explore" element={<ExplorePage />} />
                   <Route path="/shop/:slug" element={<ShopDetailPage />} />
                   <Route path="/cart" element={<CartPage />} />
@@ -54,7 +55,7 @@ export default function App() {
                   <Route path="/profile" element={<ProfilePage />} />
                   <Route path="/login" element={<LoginPage />} />
                   <Route path="/register" element={<RegisterPage />} />
-                  <Route path="*" element={<HomePage />} />
+                  <Route path="*" element={<AboutPage />} />
                 </Routes>
               </main>
               <Footer />
