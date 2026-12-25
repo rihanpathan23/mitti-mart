@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, NavLink, useNavigate } from 'react-router-dom';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   AlertTriangle,
@@ -25,11 +25,13 @@ export default function Navbar() {
   const { user, isAuthenticated, logout } = useAuth();
   const { totalItems } = useCart();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
   const isSeller = user?.role === 'SUPPLIER' || user?.role === 'ADMIN';
   const isAdmin = user?.role === 'ADMIN';
+  const isAboutActive = pathname === '/' || pathname === '/about';
 
   const openLogoutModal = () => {
     setMobileOpen(false);
@@ -60,7 +62,7 @@ export default function Navbar() {
 
           {/* Desktop Nav Links */}
           <nav className="hidden items-center gap-1 md:flex">
-            <NavLink to="/" end className={navLinkClass}>
+            <NavLink to="/home" end className={navLinkClass}>
               <Home className="h-4 w-4" />
               {t('nav.home')}
             </NavLink>
@@ -86,7 +88,7 @@ export default function Navbar() {
                 {t('nav.admin')}
               </NavLink>
             )}
-            <NavLink to="/about" className={navLinkClass}>
+            <NavLink to="/about" className={() => navLinkClass({ isActive: isAboutActive })}>
               <Info className="h-4 w-4" />
               {t('nav.about')}
             </NavLink>
@@ -159,7 +161,7 @@ export default function Navbar() {
         {mobileOpen && (
           <div className="border-t border-slate-200 bg-surface px-4 py-3 md:hidden">
             <div className="flex flex-col gap-1">
-              <NavLink to="/" end onClick={() => setMobileOpen(false)} className={navLinkClass}>
+              <NavLink to="/home" end onClick={() => setMobileOpen(false)} className={navLinkClass}>
                 <Home className="h-4 w-4" />
                 {t('nav.home')}
               </NavLink>
@@ -185,7 +187,11 @@ export default function Navbar() {
                   {t('nav.admin')}
                 </NavLink>
               )}
-              <NavLink to="/about" onClick={() => setMobileOpen(false)} className={navLinkClass}>
+              <NavLink
+                to="/about"
+                onClick={() => setMobileOpen(false)}
+                className={() => navLinkClass({ isActive: isAboutActive })}
+              >
                 <Info className="h-4 w-4" />
                 {t('nav.about')}
               </NavLink>
