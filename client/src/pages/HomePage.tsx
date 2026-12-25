@@ -20,92 +20,38 @@ import { useCart } from '../context/CartContext';
 
 interface BusinessTabItem {
   id: string;
+  categoryId?: string;
   label: string;
   icon: string;
   slug: string;
   keywords: string[];
 }
 
-const DEFAULT_BUSINESS_TABS: BusinessTabItem[] = [
-  { id: 'all', label: 'All Businesses', icon: '🛍️', slug: '', keywords: [] },
-  {
-    id: 'handloom',
-    label: 'Handloom',
-    icon: '🧵',
-    slug: 'handloom-textiles',
-    keywords: ['handloom', 'loom', 'fabric', 'weave', 'saree', 'khadi', 'cloth'],
-  },
-  {
-    id: 'matka',
-    label: 'Matka & Pottery',
-    icon: '🏺',
-    slug: 'terracotta-pottery',
-    keywords: ['matka', 'pottery', 'clay', 'pot', 'terracotta', 'diya', 'mitti'],
-  },
-  {
-    id: 'jhadu',
-    label: 'Jhadu & Brooms',
-    icon: '🧹',
-    slug: 'brooms-household',
-    keywords: ['jhadu', 'broom', 'phool', 'coconut', 'brush', 'cleaning'],
-  },
-  {
-    id: 'organic',
-    label: 'Organic Food',
-    icon: '🌾',
-    slug: 'organic-farm-produce',
-    keywords: ['organic', 'grain', 'wheat', 'jaggery', 'gud', 'dal', 'rice', 'farm'],
-  },
-  {
-    id: 'bamboo',
-    label: 'Bamboo Craft',
-    icon: '🎋',
-    slug: 'bamboo-cane-craft',
-    keywords: ['bamboo', 'cane', 'tokri', 'basket', 'sup', 'winnow'],
-  },
-  {
-    id: 'spices',
-    label: 'Spices & Masala',
-    icon: '🌶️',
-    slug: 'spices-masala',
-    keywords: ['spice', 'masala', 'haldi', 'mirchi', 'turmeric', 'chilli'],
-  },
-  {
-    id: 'wooden',
-    label: 'Wooden Toys',
-    icon: '🧸',
-    slug: 'wooden-crafts-toys',
-    keywords: ['wood', 'wooden', 'toy', 'carving'],
-  },
-  {
-    id: 'pickles',
-    label: 'Pickles & Papad',
-    icon: '🫙',
-    slug: 'pickles-papad',
-    keywords: ['pickle', 'achar', 'papad', 'kurdai', 'home'],
-  },
-  {
-    id: 'dairy',
-    label: 'Desi Ghee & Dairy',
-    icon: '🧈',
-    slug: 'dairy-ghee',
-    keywords: ['ghee', 'dairy', 'milk', 'paneer'],
-  },
-  {
-    id: 'footwear',
-    label: 'Leather & Kolhapuri',
-    icon: '👞',
-    slug: 'leather-footwear',
-    keywords: ['kolhapuri', 'chappal', 'leather', 'footwear'],
-  },
-  {
-    id: 'brass',
-    label: 'Brass & Copperware',
-    icon: '🪔',
-    slug: 'brass-copperware',
-    keywords: ['brass', 'copper', 'tamba', 'pital', 'lamp', 'pooja'],
-  },
-];
+const ALL_BUSINESSES_TAB: BusinessTabItem = {
+  id: 'all',
+  label: 'All Businesses',
+  icon: '🛍️',
+  slug: '',
+  keywords: [],
+};
+
+const ICON_EMOJI_MAP: Record<string, string> = {
+  flame: '🏺',
+  shirt: '🧵',
+  sparkles: '✨',
+  leaf: '🌾',
+  utensils: '🌶️',
+  trees: '🎋',
+  gem: '💍',
+  store: '🛍️',
+};
+
+function formatCategoryIcon(icon?: string | null): string {
+  if (!icon) return '🛍️';
+  const trimmed = icon.trim();
+  if (!trimmed) return '🛍️';
+  return ICON_EMOJI_MAP[trimmed.toLowerCase()] || trimmed;
+}
 
 interface SellerCardData {
   id: string;
@@ -190,23 +136,16 @@ export default function HomePage() {
   }, []);
 
   const businessTabs: BusinessTabItem[] = useMemo(() => {
-    const merged = [...DEFAULT_BUSINESS_TABS];
-    for (const cat of dbCategories) {
-      const exists = merged.some(
-        (tItem) =>
-          tItem.slug === cat.slug || tItem.label.toLowerCase() === cat.nameEn.toLowerCase()
-      );
-      if (!exists) {
-        merged.push({
-          id: `db-${cat.id}`,
-          label: cat.nameEn,
-          icon: cat.icon || '🏷️',
-          slug: cat.slug,
-          keywords: [cat.nameEn.toLowerCase(), cat.slug.toLowerCase()],
-        });
-      }
-    }
-    return merged;
+    const dynamicTabs: BusinessTabItem[] = dbCategories.map((cat) => ({
+      id: `db-${cat.id}`,
+      categoryId: cat.id,
+      label: cat.nameEn,
+      icon: formatCategoryIcon(cat.icon),
+      slug: cat.slug,
+      keywords: [cat.nameEn.toLowerCase(), cat.slug.toLowerCase()].filter(Boolean),
+    }));
+
+    return [ALL_BUSINESSES_TAB, ...dynamicTabs];
   }, [dbCategories]);
 
   const activeTab =
@@ -264,6 +203,7 @@ export default function HomePage() {
       const text = `${p.name} ${p.description || ''} ${catName} ${catSlug}`.toLowerCase();
 
       const matchesTab =
+        (activeTab.categoryId && p.category?.id === activeTab.categoryId) ||
         (activeTab.slug && catSlug === activeTab.slug) ||
         activeTab.keywords.some((kw) => text.includes(kw));
 
