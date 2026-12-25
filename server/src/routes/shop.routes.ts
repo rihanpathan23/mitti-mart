@@ -6,6 +6,24 @@ import { calculateDistanceKm, parseCoordinate } from '../utils/distance';
 
 const router = Router();
 
+const ICON_EMOJI_MAP: Record<string, string> = {
+  flame: '🏺',
+  shirt: '🧵',
+  sparkles: '✨',
+  leaf: '🌾',
+  utensils: '🌶️',
+  trees: '🎋',
+  gem: '💍',
+  store: '🛍️',
+};
+
+const normalizeCategoryIcon = (icon?: string | null): string => {
+  if (!icon) return '🛍️';
+  const trimmed = icon.trim();
+  if (!trimmed) return '🛍️';
+  return ICON_EMOJI_MAP[trimmed.toLowerCase()] || trimmed;
+};
+
 const makeSlug = (text: string): string => {
   const base = text
     .toLowerCase()
@@ -35,9 +53,14 @@ router.get('/categories', async (_req: Request, res: Response): Promise<void> =>
       },
     });
 
+    const normalizedCategories = categories.map((cat) => ({
+      ...cat,
+      icon: normalizeCategoryIcon(cat.icon),
+    }));
+
     res.status(200).json({
       success: true,
-      data: { categories },
+      data: { categories: normalizedCategories },
     });
   } catch (error) {
     console.error('Fetch categories error:', error);
@@ -84,7 +107,12 @@ router.post(
         res.status(200).json({
           success: true,
           message: 'Category already exists.',
-          data: { category: existing },
+          data: {
+            category: {
+              ...existing,
+              icon: normalizeCategoryIcon(existing.icon),
+            },
+          },
         });
         return;
       }
@@ -96,7 +124,7 @@ router.post(
           nameEn: cleanNameEn,
           nameHi: nameHi?.trim() || cleanNameEn,
           slug: normalizedSlug,
-          icon: icon?.trim() || '🛍️',
+          icon: normalizeCategoryIcon(icon),
           sortOrder: count + 1,
         },
       });
@@ -137,21 +165,56 @@ router.delete(
         return;
       }
 
-      if (existing._count.products > 0) {
-        res.status(409).json({
-          success: false,
-          message: 'Cannot delete a category that already has products.',
-        });
-        return;
-      }
+      let movedToName: string | null = null;
 
-      await prisma.category.delete({
-        where: { id: categoryId },
+      await prisma.$transaction(async (tx) => {
+        if (existing._count.products > 0) {
+          let fallbackCategory = await tx.category.findFirst({
+            where: {
+              id: { not: categoryId },
+              slug: { in: ['other', 'general', 'local-craft'] },
+            },
+            orderBy: { sortOrder: 'asc' },
+          });
+
+          if (!fallbackCategory) {
+            fallbackCategory = await tx.category.findFirst({
+              where: { id: { not: categoryId } },
+              orderBy: { sortOrder: 'asc' },
+            });
+          }
+
+          if (!fallbackCategory) {
+            fallbackCategory = await tx.category.create({
+              data: {
+                nameEn: 'Other',
+                nameHi: 'अन्य',
+                slug: 'other',
+                icon: '🛍️',
+                sortOrder: 999,
+              },
+            });
+          }
+
+          movedToName = fallbackCategory.nameEn;
+
+          await tx.product.updateMany({
+            where: { categoryId },
+            data: { categoryId: fallbackCategory.id },
+          });
+        }
+
+        await tx.category.delete({
+          where: { id: categoryId },
+        });
       });
 
       res.status(200).json({
         success: true,
-        message: 'Category deleted successfully.',
+        message:
+          existing._count.products > 0 && movedToName
+            ? `Category deleted. ${existing._count.products} product(s) moved to "${movedToName}".`
+            : 'Category deleted successfully.',
       });
     } catch (error) {
       console.error('Delete category error:', error);
